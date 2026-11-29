@@ -294,7 +294,32 @@ def _is_scan(page, width: float, height: float) -> bool:
     except Exception as exc:  # noqa: BLE001 – objects not listable: counted as a digital page
         log.debug("Bilder der Seite nicht bestimmbar (%s)", exc)
         return False
-    return pixels >= SCAN_PIXELS and covered >= SCAN_COVERAGE * area
+    if pixels >= SCAN_PIXELS and covered >= SCAN_COVERAGE * area:
+        return True
+    return pixels > 0 and _text_all_invisible(page)
+
+
+INVISIBLE = 3  # text render mode: neither filled nor stroked – how OCR layers are written
+_TEXT_SAMPLE = 300  # text objects looked at
+
+
+def _text_all_invisible(page) -> bool:
+    """Is all the page's text invisible (the first _TEXT_SAMPLE text objects)? With an image on the page that is
+    an OCR layer, however small or coarse the image: the page is a scan."""
+    import pypdfium2.raw as raw
+
+    seen = 0
+    try:
+        for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=4):
+            if raw.FPDFTextObj_GetTextRenderMode(obj.raw) != INVISIBLE:
+                return False
+            seen += 1
+            if seen >= _TEXT_SAMPLE:
+                break
+    except Exception as exc:  # noqa: BLE001 – not listable: the other rule stands
+        log.debug("Textobjekte der Seite nicht bestimmbar (%s)", exc)
+        return False
+    return seen > 0
 
 
 # -- images --------------------------------------------------------------------------------------------------

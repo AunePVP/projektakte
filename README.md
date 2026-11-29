@@ -552,6 +552,21 @@ Typ-Kopf) die Seiten statt des großen Modells; Fragen bleiben bei `LLM_URL`. So
   Seiten noch nicht gelesen“). Dokumentseite: Typ je Seite am Abschnitt, „Seitentypen: 12 Text, 3 Plan …“, „Seiten zum
   Ansehen“ mit Zuordnung von Hand. Übersicht aller Seiten zum Ansehen: `/seiten` (Link auf der Statusseite). Suchseite
   mit Auswahl „Seitentyp“.
+- **Seiten von Hand prüfen** (`/seiten`, Link auf der Statusseite): drei Gruppen mit ihrer Zahl und was sie
+  bedeuten – *Modell unsicher* (nicht abgeschrieben, kein Suchtext vom Modell: hier fehlt etwas), *Textebene passt
+  nicht zur Seite* (dort gilt schon der Text des Modells) und *Schleife gekürzt*. „Durchgehen“ zeigt eine Seite nach
+  der anderen: links das Seitenbild, wie es ans Modell ging, rechts der Grund in Klartext und was sich tun lässt –
+  Typ zuordnen, Textebene und Modelltext nebeneinander mit Auswahl, Text selbst berichtigen, „passt so“ oder
+  überspringen; danach folgt die nächste Seite. Das Dokument wird nach einer Entscheidung ohne das Modell neu
+  zusammengesetzt.
+- **Trainingsdaten aus den Entscheidungen**: Jede Entscheidung von Hand legt in `DATA_DIR/training` ein Paar ab –
+  das Seitenbild, wie es ans Modell ging (175 dpi), und eine JSON-Datei gleichen Namens mit `erkannt` (Typ,
+  Vermutung, Sicherheit, Schleife), `richtig` (Typ, berichtigter Text, gewählte Textquelle), dem Rohtext des Modells
+  und, wo vorhanden, dem Text der Textebene. Für frühere Entscheidungen oder einen verlorenen Ordner:
+  `docker compose exec app python -m projektakte.training`. Der Ordner enthält echte Seiten und bleibt auf dem
+  Server.
+- **Hinweise an Ordnern und Dokumenten** unterscheiden jetzt: „warten auf Bildauswertung“, „nur angezeigt“ (Ordner in
+  `SKIP_READ_FOLDERS`), „ohne Text“ (Plan, Foto, leere Seiten) und „nicht gelesen“ (ein wirkliches Problem).
 - **Bericht in Zahlen** (nur Zählungen, keine Dateinamen und Inhalte – darf in einen Chat kopiert werden):
   `docker compose exec app python -m projektakte.bericht` zeigt, was wie gelesen wurde, die häufigsten Meldungen
   fehlgeschlagener Dokumente und Seiten, Typen, Textquellen und die Deckung zwischen Textebene und Modell.

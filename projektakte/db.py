@@ -312,6 +312,18 @@ MIGRATIONS: list[str] = [
     ALTER TABLE page_types ADD COLUMN deckung REAL;
     ALTER TABLE page_types ADD COLUMN quelle TEXT;
     """,
+    # 22 – looking at pages by hand (web: /seiten/pruefen). ``ebene``: the text of the text layer of a page whose
+    #      layer is not what the page shows (the model's text is used) – kept so a person can compare the two;
+    #      ``wahl``: which of the two a person chose (ebene | modell); ``text_hand``: the page's text corrected by
+    #      hand; ``geprueft``: a person looked at the page (it leaves the list of pages to look at);
+    #      ``typ_modell``: what the model said before a person typed the page (training data: training.py).
+    """
+    ALTER TABLE page_types ADD COLUMN typ_modell TEXT;
+    ALTER TABLE page_types ADD COLUMN ebene TEXT;
+    ALTER TABLE page_types ADD COLUMN wahl TEXT;
+    ALTER TABLE page_types ADD COLUMN text_hand TEXT;
+    ALTER TABLE page_types ADD COLUMN geprueft INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 # projects.kind

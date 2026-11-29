@@ -68,7 +68,8 @@ def reading_from(data) -> PageReading:
     return PageReading(
         typ=typ, kopf=_known(kmw.get("kopf")),
         sicherheit=float(confidence) if isinstance(confidence, (int, float)) else None,
-        raw=raw.strip() if typ == "Text" else "", schleife=bool(kmw.get("schleife")),
+        # (an unsure page: today the service writes nothing below the TYP line; if it does, the text is kept)
+        raw=raw.strip() if typ in ("Text", "Unsicher") else "", schleife=bool(kmw.get("schleife")),
         finish=str(kmw.get("finish") or data["choices"][0].get("finish_reason") or "") or None,
         ms=int(ms) if isinstance(ms, (int, float)) else 0)
 

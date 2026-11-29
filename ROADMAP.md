@@ -76,7 +76,7 @@ der echten KI-Dienste prüfen und in docs/ki-dienste.md eintragen, Schwellwerte 
   - [ ] **Tabellen und Formeln des Rohtexts umformen** (heute unverändert): wie, entscheidet der Nutzer; Vorlage
     `postprocess_document()` in `nemotron_parse.py` des Modells `nvidia/NVIDIA-Nemotron-Parse`.
   - [ ] **Rohtext nicht mehr dauerhaft speichern** (`page_types.raw`), sobald die Umwandlung feststeht.
-  - [x] Dokumente ohne Modell neu zusammensetzen: geschieht beim Neu-Lesen (Profilmarke `:seitenmodell2:`), die
+  - [x] Dokumente ohne Modell neu zusammensetzen: geschieht beim Neu-Lesen (Profilmarke `:seitenmodell3:`), die
     Antworten des Modells bleiben je Datei-Inhalt gespeichert.
   - [x] Seiten mit echter Textebene: exakte Wörter in den Blöcken des Modells, Kopf-/Fußzeilen auch dort entfernt.
 - [ ] **19. Schlank machen und messen** (26.11.2026, siehe DECISIONS „PDFs lesen: neu aufgebaut“):

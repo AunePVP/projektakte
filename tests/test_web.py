@@ -36,7 +36,7 @@ def test_project_page_sections(client):
     r = client.get("/projekte/BS-2024-0137")
     assert r.status_code == 200
     for text in ("Frage zu diesem Projekt", "Zeitleiste", "Dokumente", "Mails", "Baugenehmigung.pdf",
-                 "Zustimmung zur Abweichung Flurlänge", "nicht vollständig gelesen"):
+                 "Zustimmung zur Abweichung Flurlänge", "nicht gelesen"):
         assert text in r.text, text
     # the timeline is chronological (newest first)
     dates = re.findall(r'<span class="d">(\d\d)\.(\d\d)\.(\d\d)</span>', r.text)
@@ -56,7 +56,7 @@ def test_project_documents_as_file_browser(client):
     for name in ("01 Genehmigung", "02 Konzept", "05 Pläne"):
         assert f">{name}</a>" in top, name
     assert "Baugenehmigung.pdf" not in top  # files stay inside their folder
-    assert "1 Dokument<" in top and "1 nicht vollständig gelesen" in top  # the skipped scan in 05 Pläne
+    assert "1 Dokument<" in top and "1 nicht gelesen" in top  # the skipped scan in 05 Pläne
     part = client.get("/projekte/BS-2024-0137/ordner", params={"pfad": "05 Pläne"}, headers=HX)
     assert part.status_code == 200 and "<html" not in part.text
     assert "Fluchtwegplan EG.png" in part.text and "übersprungen" in part.text

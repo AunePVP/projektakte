@@ -72,7 +72,20 @@ def collect(conn: sqlite3.Connection) -> dict:
         "mit_ueberschrift": one("SELECT COUNT(*) FROM chunks WHERE heading IS NOT NULL AND heading != ''"),
         "aus_pdf_und_bildern": one("SELECT COUNT(*) FROM chunks WHERE page IS NOT NULL"),
     }
-    return {"dokumente": docs, "seiten": pages, "abschnitte": sections}
+    from . import seitentypen
+
+    unsure = f"t.geprueft = 0 AND {seitentypen.REASONS[seitentypen.UNSURE]}"
+    sure = {"unter 50 %": (-1.0, 0.5), "50–80 %": (0.5, 0.8), "ab 80 %": (0.8, 2.0)}
+    review = {
+        "grund": seitentypen.review_counts(conn),
+        # what the type head guessed for the pages it was unsure of, and how sure it was of that guess
+        "unsicher_vermutung": pairs(f"SELECT COALESCE(t.kopf, 'ohne'), COUNT(*) FROM page_types t WHERE {unsure} "
+                                    "GROUP BY 1 ORDER BY 2 DESC"),
+        "unsicher_sicherheit": {name: one(f"SELECT COUNT(*) FROM page_types t WHERE {unsure} AND t.sicherheit >= ? "
+                                          "AND t.sicherheit < ?", lo, hi) for name, (lo, hi) in sure.items()},
+        "unsicher_mit_text": one(f"SELECT COUNT(*) FROM page_types t WHERE {unsure} AND COALESCE(t.raw, '') != ''"),
+    }
+    return {"dokumente": docs, "seiten": pages, "abschnitte": sections, "ansehen": review}
 
 
 def _n(value: int) -> str:
@@ -104,6 +117,16 @@ def render(data: dict) -> str:
     if p["fehler"]:
         out.append("  häufigste Meldungen fehlgeschlagener oder nicht auswertbarer Seiten (noch nicht fertige Dokumente):")
         out += [f"    {_n(n):>8} × {message}" for message, n in p["fehler"]]
+    r = data.get("ansehen")
+    if r:
+        g = r["grund"]
+        out += ["", f"Seiten zum Ansehen: {_n(sum(g.values()))}",
+                f"  Modell unsicher: {_n(g['unsicher'])} (nicht abgeschrieben, ohne Suchtext vom Modell) – vermutet: "
+                f"{_line(r['unsicher_vermutung'])}",
+                f"    Sicherheit dieser Vermutung: {_line(r['unsicher_sicherheit'])} · mit Abschrift vom Dienst: "
+                f"{_n(r['unsicher_mit_text'])}",
+                f"  Textebene passt nicht zur Seite: {_n(g['abweichung'])} (dort gilt schon der Text des Modells)",
+                f"  Schleife gekürzt: {_n(g['schleife'])}"]
     share = round(100 * c["mit_ueberschrift"] / c["gesamt"]) if c["gesamt"] else 0
     out += ["", f"Abschnitte: {_n(c['gesamt'])}",
             f"  ohne Vektor: {_n(c['ohne_vektor'])} · aus PDF/Bildern: {_n(c['aus_pdf_und_bildern'])} · "

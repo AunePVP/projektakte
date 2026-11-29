@@ -19,7 +19,7 @@
       <td>{{ open(f.path, f.name) }}</td>
       <td class="hide-sm">Ordner</td>
       <td class="muted small">{{ f.count|plural('Dokument', 'Dokumente') }}</td>
-      <td>{% if f.problems %}<span class="pill warn" title="Dokumente, die nicht vollständig gelesen wurden">{{ f.problems }} nicht vollständig gelesen</span>{% endif %}</td>
+      <td>{% for text, warn in f.hints or [] %}<span class="pill{{ ' warn' if warn }}">{{ text }}</span> {% endfor %}</td>
     </tr>
     {% endfor %}
     {% for d in browser.files %}

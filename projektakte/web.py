@@ -24,10 +24,12 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from markupsafe import Markup, escape
 
-from . import (__version__, betrachter, db, dokumentarten, embed_worker, inbox, reihenfolge, seitentypen, structure,
-               tippfehler,
+from . import (__version__, betrachter, db, dokumentarten, embed_worker, extract_worker, inbox, reihenfolge, seitenbild,
+               seitentypen, structure, tippfehler, training,
                vision, zeiten, zeitleiste)
 from .ask import ask as answer_question, cited_numbers
+from .documents import UNREAD_TEXT
+from .seitentext import page_text, parse_blocks as parse_model_blocks
 from .assign import INBOX_STATUSES, DecisionError, decide
 from .config import DEFAULT_PROJECT_NUMBER_PATTERN
 from .db import BAUVORHABEN
@@ -309,22 +311,46 @@ def _pages(n: int) -> str:
 
 def doc_state(d) -> dict:
     """What the lists and the document page say about a document: a label (a pill; "" for a document that is
-    simply indexed), whether it is a problem, and a line of detail. A document whose pages still wait for the
-    model is neither "übersprungen" nor finished: it says how many pages are left."""
+    simply indexed), whether it is a problem, a line of detail, and its kind – ok, waiting (pages wait for the
+    model), listed (in a folder that is not read, SKIP_READ_FOLDERS), empty (read, no text: a plan, a photo, a
+    blank page) or problem (could not be read). Only "problem" is one."""
     get = d.get if hasattr(d, "get") else (lambda key, default=None: d[key] if key in d.keys() else default)
     status, pending, pages = get("status"), int(get("vision_pending") or 0), int(get("pages") or 0)
     if pending and status == "skipped":
-        return {"label": "wartet auf Bildauswertung", "warn": False, "detail": f"{_pages(pending)} noch nicht gelesen"}
+        return {"label": "wartet auf Bildauswertung", "warn": False, "kind": "waiting",
+                "detail": f"{_pages(pending)} noch nicht gelesen"}
     if pending and status == "ok" and get("incomplete"):
         total = f" von {max(pages, pending)}" if pages else ""
-        return {"label": "wird gelesen", "warn": False,
+        return {"label": "wird gelesen", "warn": False, "kind": "waiting",
                 "detail": f"{pending}{total} {'Seite' if max(pages, pending) == 1 else 'Seiten'} noch nicht gelesen"}
     if pending and status == "ok":
-        return {"label": "", "warn": False, "detail": f"indexiert – Seitentyp für {_pages(pending)} offen"}
+        return {"label": "", "warn": False, "kind": "ok", "detail": f"indexiert – Seitentyp für {_pages(pending)} offen"}
+    if status == "skipped" and get("message") == UNREAD_TEXT:
+        return {"label": "nur angezeigt", "warn": False, "kind": "listed",
+                "detail": "Der Ordner wird nicht gelesen (SKIP_READ_FOLDERS) – die Datei ist nur aufgeführt"}
+    if status == "empty":
+        return {"label": "ohne Text", "warn": False, "kind": "empty",
+                "detail": get("message") or "kein Text (z. B. Plan, Foto oder leere Seiten)"}
     if status != "ok":
-        return {"label": DOC_STATUS.get(status, status or ""), "warn": True, "detail": get("message") or ""}
-    return {"label": "", "warn": False,
+        return {"label": DOC_STATUS.get(status, status or ""), "warn": True, "kind": "problem",
+                "detail": get("message") or ""}
+    return {"label": "", "warn": False, "kind": "ok",
             "detail": "indexiert (per Bildauswertung)" if get("method") == "vision" else "indexiert"}
+
+
+def folder_hints(counts: dict) -> list[tuple[str, bool]]:
+    """What a folder says about its documents, per kind of :func:`doc_state` – (text, whether it is a problem)."""
+    out = []
+    n = counts.get("waiting", 0)
+    if n:
+        out.append((f"{n} {'wartet' if n == 1 else 'warten'} auf Bildauswertung", False))
+    if counts.get("listed"):
+        out.append((f"{counts['listed']} nur angezeigt", False))
+    if counts.get("empty"):
+        out.append((f"{counts['empty']} ohne Text", False))
+    if counts.get("problem"):
+        out.append((f"{counts['problem']} nicht gelesen", True))
+    return out
 
 
 templates.env.globals.update(ASSIGN_LABELS=ASSIGN_LABELS, METHOD_LABELS=METHOD_LABELS, DOC_STATUS=DOC_STATUS,
@@ -740,9 +766,12 @@ def folder_view(docs: list[dict], folder: str) -> dict:
             files.append(d)
             continue
         name = parts[depth]
-        f = folders.setdefault(name, {"name": name, "path": prefix + name, "count": 0, "problems": 0})
+        f = folders.setdefault(name, {"name": name, "path": prefix + name, "count": 0, "problems": 0, "kinds": {}})
         f["count"] += 1
-        f["problems"] += d.get("status") != "ok"
+        kind = doc_state(d)["kind"]
+        f["kinds"][kind] = f["kinds"].get(kind, 0) + 1
+        f["problems"] += kind == "problem"
+        f["hints"] = folder_hints(f["kinds"])
     crumbs, acc = [], []
     for part in folder.split("/") if folder else []:
         acc.append(part)
@@ -1244,7 +1273,7 @@ def document_page(request: Request, doc_id: int, seite: str = ""):
         page_types = seitentypen.summary(seitentypen.counts(conn, doc_id))  # "" unless the page model saw it
         labels = {n: seitentypen.label(r["typ"], kopf=r["kopf"], schleife=bool(r["schleife"]))
                   for n, r in seitentypen.known(conn, doc_id).items()}
-        review = seitentypen.to_review(conn, 200, doc_id=doc_id)
+        review = seitentypen.to_review(conn, None, 200, doc_id=doc_id)
         mail = None
         if d["mail_id"]:
             mail = conn.execute("SELECT id, subject, date FROM mails WHERE id = ?", (d["mail_id"],)).fetchone()
@@ -1256,35 +1285,130 @@ def document_page(request: Request, doc_id: int, seite: str = ""):
                   page_types=page_types, review=review, PAGE_TYPES=seitentypen.TYPES)
 
 
+# -- looking at pages by hand ----------------------------------------------------------------------------------
+def _page_worker(request: Request):
+    """The extraction worker that renders pages for the web (its own process, started at the first use; None if the
+    settings switch isolation off – then pages are rendered in this process)."""
+    state = request.app.state
+    if not hasattr(state, "page_worker"):
+        state.page_worker = extract_worker.own_worker(_settings(request))
+    return state.page_worker
+
+
+def _after_decision(request: Request, conn, doc_id: int, page: int, grund: str) -> RedirectResponse:
+    """What follows a person's decision about a page: the pair for the training data is written, the document is
+    read again at the next pass, and the browser goes on to the next page to look at (or back to the document)."""
+    conn.commit()
+    training.record(conn, _settings(request), doc_id, page, worker=_page_worker(request))
+    indexer = getattr(request.app.state, "indexer", None)
+    if indexer is not None and getattr(indexer, "alive", False):
+        indexer.trigger()
+    if grund in seitentypen.REASONS:
+        return RedirectResponse(f"/seiten/pruefen?grund={grund}&nach={doc_id}-{page}", status_code=303)
+    return RedirectResponse(f"/dokumente/{doc_id}#seiten", status_code=303)
+
+
 @router.post("/dokumente/{doc_id}/seiten/{page}/typ")
-def set_page_type(request: Request, doc_id: int, page: int, typ: str = Form(""), weiter: str = Form("")):
-    """A person types a page (the model was unsure, or wrong). The document is read again at the next pass and
-    its texts are made anew – the model is not asked."""
+def set_page_type(request: Request, doc_id: int, page: int, typ: str = Form(""), grund: str = Form("")):
+    """A person types a page (the model was unsure, or wrong)."""
     if typ not in seitentypen.TYPES:
         raise HTTPException(422, f"Unbekannter Seitentyp – möglich: {', '.join(seitentypen.TYPES)}")
     with db.session(_settings(request).db_path) as conn:
         if not seitentypen.set_by_hand(conn, doc_id, page, typ):
             raise HTTPException(404, "Diese Seite hat noch keinen Seitentyp")
-    indexer = getattr(request.app.state, "indexer", None)
-    if indexer is not None and getattr(indexer, "alive", False):
-        indexer.trigger()
-    return RedirectResponse("/seiten" if weiter == "seiten" else f"/dokumente/{doc_id}#seiten", status_code=303)
+        return _after_decision(request, conn, doc_id, page, grund)
+
+
+@router.post("/dokumente/{doc_id}/seiten/{page}/wahl")
+def choose_page_text(request: Request, doc_id: int, page: int, wahl: str = Form(""), grund: str = Form("")):
+    """A person chose the text layer's text or the model's for a page."""
+    if wahl not in (seitentypen.LAYER, seitentypen.FROM_MODEL):
+        raise HTTPException(422, "Unbekannte Wahl – möglich: ebene, modell")
+    with db.session(_settings(request).db_path) as conn:
+        if not seitentypen.choose_text(conn, doc_id, page, wahl):
+            raise HTTPException(404, "Diese Seite hat noch keinen Seitentyp")
+        return _after_decision(request, conn, doc_id, page, grund)
+
+
+@router.post("/dokumente/{doc_id}/seiten/{page}/text")
+def correct_page_text(request: Request, doc_id: int, page: int, text: str = Form(""), grund: str = Form("")):
+    """A person corrected the text of a page (empty: the correction is taken back)."""
+    with db.session(_settings(request).db_path) as conn:
+        if not seitentypen.set_text(conn, doc_id, page, text[:MAX_PAGE_TEXT]):
+            raise HTTPException(404, "Diese Seite hat noch keinen Seitentyp")
+        return _after_decision(request, conn, doc_id, page, grund)
+
+
+@router.post("/dokumente/{doc_id}/seiten/{page}/ok")
+def page_is_fine(request: Request, doc_id: int, page: int, grund: str = Form("")):
+    """A person looked at a page: it is fine as it is."""
+    with db.session(_settings(request).db_path) as conn:
+        if not seitentypen.mark_checked(conn, doc_id, page):
+            raise HTTPException(404, "Diese Seite hat noch keinen Seitentyp")
+        return _after_decision(request, conn, doc_id, page, grund)
+
+
+MAX_PAGE_TEXT = 200_000  # characters of a page text corrected by hand
+
+
+@router.get("/dokumente/{doc_id}/seite/{page}.jpg")
+def page_image(request: Request, doc_id: int, page: int):
+    """The page as the page model got it (rendered by PDFium at VISION_DPI; an image file as it is)."""
+    s = _settings(request)
+    with db.session(s.db_path) as conn:
+        d = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if d is None:
+        raise HTTPException(404, "Dokument nicht gefunden")
+    path = original_file(s, d)
+    if path is None:
+        raise HTTPException(404, "Die Originaldatei ist nicht verfügbar")
+    try:
+        mime, data = seitenbild.page_image(path, d["filename"], page, worker=_page_worker(request))
+    except seitenbild.NoPageImage as exc:
+        raise HTTPException(404, f"Kein Seitenbild: {exc}") from None
+    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/seiten", response_class=HTMLResponse)
-def pages_to_review(request: Request, ab: int = 0):
-    """Pages a person may want to look at: the model was unsure, a loop was cut short, or the text layer was not
-    what the page shows."""
-    ab = max(0, ab)
+def pages_overview(request: Request):
+    """Pages a person may want to look at, by reason, with what each reason means."""
     with db.session(_settings(request).db_path) as conn:
-        rows = seitentypen.to_review(conn, REVIEW_PAGE + 1, ab)
+        counts = seitentypen.review_counts(conn)
         totals = seitentypen.totals(conn)
-    return render(request, "seiten.html", rows=rows[:REVIEW_PAGE], totals=totals, ab=ab,
-                  more=ab + REVIEW_PAGE if len(rows) > REVIEW_PAGE else None, PAGE_TYPES=seitentypen.TYPES,
-                  summary=seitentypen.summary(totals))
+        first = {key: seitentypen.to_review(conn, key, 5) for key in seitentypen.REASONS}
+    return render(request, "seiten.html", counts=counts, totals=totals, first=first,
+                  summary=seitentypen.summary(totals), titles=seitentypen.REASON_TITLES,
+                  training=str(training.folder(_settings(request))))
 
 
-REVIEW_PAGE = 50  # pages to look at shown at a time
+def _after(value: str) -> tuple[int, int] | None:
+    doc, _, page = (value or "").partition("-")
+    try:
+        return int(doc), int(page)
+    except ValueError:
+        return None
+
+
+@router.get("/seiten/pruefen", response_class=HTMLResponse)
+def review_page(request: Request, grund: str = seitentypen.UNSURE, nach: str = ""):
+    """One page to look at: the page itself, why it is listed, what the text layer says and what the model read,
+    and what can be done – then on to the next."""
+    if grund not in seitentypen.REASONS:
+        raise HTTPException(404, "Unbekannter Grund")
+    after = _after(nach)
+    with db.session(_settings(request).db_path) as conn:
+        items = seitentypen.to_review(conn, grund, 1, after=after)
+        counts = seitentypen.review_counts(conn)
+        item = items[0] if items else None
+        current, place = "", (0, counts[grund])
+        if item is not None:
+            current = "\n\n".join(r[0] for r in conn.execute(
+                "SELECT text FROM chunks WHERE doc_id = ? AND page = ? ORDER BY ord", (item["doc_id"], item["page"])))
+            place = seitentypen.position(conn, grund, item["doc_id"], item["page"])
+    model_text = page_text(parse_model_blocks(item["raw"] or "")) if item else ""
+    return render(request, "seite_pruefen.html", item=item, grund=grund, counts=counts, place=place,
+                  titles=seitentypen.REASON_TITLES, model_text=model_text, current=current, skipped=after is not None,
+                  PAGE_TYPES=seitentypen.TYPES, wide=True)
 
 
 def _chunk_rows(conn, doc_id: int) -> list[dict]:

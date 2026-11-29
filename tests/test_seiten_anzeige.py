@@ -7,6 +7,13 @@ import pytest
 from projektakte import db, seitentypen
 from projektakte.web import doc_state
 
+
+def core(d) -> dict:
+    """doc_state without the kind (tested on its own below)."""
+    state = dict(doc_state(d))
+    state.pop("kind")
+    return state
+
 from .seitenhilfe import docs as _docs
 from .seitenhilfe import stage1 as _stage1
 from .seitenhilfe import text_of as _text
@@ -16,28 +23,28 @@ from .test_seitentyp_suche import client, index  # noqa: F401 – fixtures
 
 # -- the state of a document ------------------------------------------------------------------------------------
 def test_state_of_a_scan_that_waits_is_not_skipped():
-    state = doc_state({"status": "skipped", "vision_pending": 10, "incomplete": 1, "pages": 10,
+    state = core({"status": "skipped", "vision_pending": 10, "incomplete": 1, "pages": 10,
                        "message": "Bildauswertung ausstehend: 10 Seite(n)"})
     assert state == {"label": "wartet auf Bildauswertung", "warn": False, "detail": "10 Seiten noch nicht gelesen"}
 
 
 def test_state_of_a_document_partly_read():
-    state = doc_state({"status": "ok", "vision_pending": 172, "incomplete": 1, "pages": 184, "method": "vision"})
+    state = core({"status": "ok", "vision_pending": 172, "incomplete": 1, "pages": 184, "method": "vision"})
     assert state == {"label": "wird gelesen", "warn": False, "detail": "172 von 184 Seiten noch nicht gelesen"}
 
 
 def test_state_of_a_digital_document_whose_pages_wait_for_their_type():
-    state = doc_state({"status": "ok", "vision_pending": 3, "incomplete": 0, "pages": 3})
+    state = core({"status": "ok", "vision_pending": 3, "incomplete": 0, "pages": 3})
     assert state == {"label": "", "warn": False, "detail": "indexiert – Seitentyp für 3 Seiten offen"}
 
 
 def test_state_of_finished_and_failed_documents():
-    assert doc_state({"status": "ok", "vision_pending": 0, "method": "vision"}) == \
+    assert core({"status": "ok", "vision_pending": 0, "method": "vision"}) == \
         {"label": "", "warn": False, "detail": "indexiert (per Bildauswertung)"}
-    assert doc_state({"status": "ok"}) == {"label": "", "warn": False, "detail": "indexiert"}
-    assert doc_state({"status": "error", "message": "Datei nicht lesbar"}) == \
+    assert core({"status": "ok"}) == {"label": "", "warn": False, "detail": "indexiert"}
+    assert core({"status": "error", "message": "Datei nicht lesbar"}) == \
         {"label": "Fehler", "warn": True, "detail": "Datei nicht lesbar"}
-    assert doc_state({"status": "skipped", "vision_pending": 0, "message": "Format .dwg nicht unterstützt"}) == \
+    assert core({"status": "skipped", "vision_pending": 0, "message": "Format .dwg nicht unterstützt"}) == \
         {"label": "übersprungen", "warn": True, "detail": "Format .dwg nicht unterstützt"}
 
 
@@ -95,10 +102,10 @@ def test_pages_to_look_at(client, index):
     conn, _root = index
     doc = _docs(conn)["Scan.pdf"]
     html = client.get("/seiten").text
-    assert "Scan.pdf" in html and "Typ unsicher (vermutlich Plan)" in html
-    assert f'action="/dokumente/{doc["id"]}/seiten/3/typ"' in html
-    assert "Wartung.pdf" in html and "Schleife" in html
+    assert "Scan.pdf, Seite 3" in html and "vermutlich Plan" in html  # the model was unsure
+    assert "Wartung.pdf, Seite 1" in html and "Schleife" in html
     assert "Notiz.txt" not in html
+    assert f'href="/seiten/pruefen?grund=unsicher&amp;nach={doc["id"]}-2"' in html  # opens that very page
     counts = client.get("/api/status").json()["counts"]["seiten"]
     assert counts["Text"] == 2 and counts["Plan"] == 1 and counts["Unsicher"] == 1 and counts["Schleife"] == 1
 
@@ -130,3 +137,41 @@ def test_site_with_files_of_its_own_stays(client):
         c.execute("INSERT INTO documents(project, path, rel_path, filename, ext, sha256, status) "
                   "VALUES('3011', '/p/3011/a.txt', 'a.txt', 'a.txt', '.txt', 'x', 'ok')")
     assert client.get("/projekte/3011", follow_redirects=False).status_code == 200
+
+
+# -- folders say what is the matter with their documents ---------------------------------------------------------
+def test_states_of_documents_that_are_no_problem():
+    listed = doc_state({"status": "skipped", "incomplete": 1,
+                        "message": "nicht gelesen – Ordner in SKIP_READ_FOLDERS (Datei nur angezeigt)"})
+    assert listed == {"label": "nur angezeigt", "warn": False, "kind": "listed",
+                      "detail": "Der Ordner wird nicht gelesen (SKIP_READ_FOLDERS) – die Datei ist nur aufgeführt"}
+    empty = doc_state({"status": "empty", "message": "kein Text gefunden"})
+    assert (empty["label"], empty["warn"], empty["kind"]) == ("ohne Text", False, "empty")
+    assert doc_state({"status": "skipped", "vision_pending": 2, "incomplete": 1})["kind"] == "waiting"
+    assert doc_state({"status": "ok", "vision_pending": 2, "incomplete": 1, "pages": 5})["kind"] == "waiting"
+    assert doc_state({"status": "error", "message": "x"})["kind"] == "problem"
+    assert doc_state({"status": "ok"})["kind"] == "ok"
+
+
+def test_folder_hint_tells_waiting_listed_and_failed_apart():
+    from projektakte.web import folder_hints
+
+    counts = {"waiting": 24, "listed": 50, "empty": 3, "problem": 6, "ok": 100}
+    assert folder_hints(counts) == [("24 warten auf Bildauswertung", False), ("50 nur angezeigt", False),
+                                    ("3 ohne Text", False), ("6 nicht gelesen", True)]
+    assert folder_hints({"ok": 5}) == []
+    assert folder_hints({"waiting": 1}) == [("1 wartet auf Bildauswertung", False)]
+
+
+def test_project_folder_list_shows_the_hints(client, index):
+    conn, _root = index
+    with db.session(client.app.state.settings.db_path) as c:
+        c.execute("INSERT INTO documents(project, path, rel_path, filename, ext, sha256, status, incomplete, message) "
+                  "VALUES('BS-2024-0001', '/p/CAD/a.pdf', 'CAD/a.pdf', 'a.pdf', '.pdf', 'x', 'skipped', 1, "
+                  "'nicht gelesen – Ordner in SKIP_READ_FOLDERS (Datei nur angezeigt)')")
+        c.execute("INSERT INTO documents(project, path, rel_path, filename, ext, sha256, status, incomplete, "
+                  "vision_pending) VALUES('BS-2024-0001', '/p/Mail/b.pdf', 'Mail/b.pdf', 'b.pdf', '.pdf', 'y', "
+                  "'skipped', 1, 4)")
+    html = client.get("/projekte/BS-2024-0001").text
+    assert "1 nur angezeigt" in html and "1 wartet auf Bildauswertung" in html
+    assert "nicht vollständig gelesen" not in html

@@ -393,8 +393,10 @@ def page_model(llm) -> str:
 
 
 # in the profile of a file whose pages are (to be) typed by the page model; the number says how such a file is
-# read: 2 – PDFium alone, lines with their place (files read before are read again, the model's answers stay)
-PAGE_MODEL_MARK = ":seitenmodell2:"
+# read: 2 – PDFium alone, lines with their place; 3 – a page whose text is all invisible over an image is a scan
+# (OCR layer), the text layer of a page that is not what the page shows is kept for comparison (files read before
+# are read again, the model's answers stay)
+PAGE_MODEL_MARK = ":seitenmodell3:"
 
 
 def extraction_profile(llm, ocr: bool | None = None) -> str:

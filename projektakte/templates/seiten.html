@@ -2,22 +2,32 @@
 {% block title %}Seiten zum Ansehen{% endblock %}
 {% block content %}
 <h1>Seiten zum Ansehen</h1>
-<p class="muted">Das Seitenmodell hat bisher {{ summary or 'noch keine Seite' }} eingeordnet. Hier stehen die Seiten, bei denen ein Blick lohnt: Das Modell war sich unsicher, es hat eine Schleife gekürzt, oder die Textebene passt nicht zu dem, was die Seite zeigt{% if totals.Mensch %} · {{ totals.Mensch }} von Hand zugeordnet{% endif %}.</p>
-{% if rows %}
+<p class="muted">Das Seitenmodell hat bisher {{ summary or 'noch keine Seite' }} eingeordnet{% if totals.Mensch %}, {{ totals.Mensch|de_num }} davon hast du von Hand zugeordnet{% endif %}. Drei Gründe, warum eine Seite hier steht – nur beim ersten fehlt der Seite etwas:</p>
 <table class="list">
-  <thead><tr><th>Dokument</th><th>Seite</th><th>Typ</th><th>Hinweis</th><th>von Hand zuordnen</th></tr></thead>
+  <thead><tr><th>Grund</th><th>Seiten</th><th>Was das heißt</th><th></th></tr></thead>
   <tbody>
-  {% for r in rows %}
   <tr>
-    <td><a href="/dokumente/{{ r.doc_id }}#seiten">{{ r.filename }}</a>{% if r.project %} <span class="muted small">· <a href="/projekte/{{ r.project }}">{{ r.project }}</a></span>{% endif %}</td>
-    <td><a href="/dokumente/{{ r.doc_id }}?seite={{ r.page }}" data-betrachter="{{ viewer_url(r.doc_id, r.page) }}">Seite {{ r.page }}</a></td>
-    <td><span class="pill page-type">{{ r.label }}</span></td>
-    <td class="small">{{ r.hint or '' }}</td>
-    <td><form method="post" action="/dokumente/{{ r.doc_id }}/seiten/{{ r.page }}/typ" class="inline"><input type="hidden" name="weiter" value="seiten">{% for t in PAGE_TYPES if t != 'Unsicher' %}<button class="secondary small" name="typ" value="{{ t }}"{{ ' disabled' if t == r.typ }}>{{ t }}</button> {% endfor %}</form></td>
+    <td><strong>{{ titles.unsicher }}</strong></td><td>{{ counts.unsicher|de_num }}</td>
+    <td class="small">Das Modell konnte sich nicht für einen Typ entscheiden und hat die Seite deshalb <strong>nicht abgeschrieben</strong>: Die Seite hat kein Suchtext vom Modell. Hier lohnt die Zuordnung von Hand am meisten.</td>
+    <td>{% if counts.unsicher %}<a class="button" href="/seiten/pruefen?grund=unsicher">durchgehen</a>{% endif %}</td>
   </tr>
-  {% endfor %}
+  <tr>
+    <td><strong>{{ titles.abweichung }}</strong></td><td>{{ counts.abweichung|de_num }}</td>
+    <td class="small">Die Datei hat eine Textebene, aber in ihr steht weniger als die Hälfte dessen, was das Modell auf dem Seitenbild gelesen hat (alte Texterkennung, verborgener Text, kaputte Schrift). Projektakte verwendet dort <strong>schon den Text des Modells</strong> – es fehlt nichts. Zum Nachsehen: beide Texte nebeneinander, mit Auswahl.</td>
+    <td>{% if counts.abweichung %}<a class="button secondary" href="/seiten/pruefen?grund=abweichung">durchgehen</a>{% endif %}</td>
+  </tr>
+  <tr>
+    <td><strong>{{ titles.schleife }}</strong></td><td>{{ counts.schleife|de_num }}</td>
+    <td class="small">Das Modell hing beim Abschreiben in einer Wiederholung; der Dienst hat den Text dort abgeschnitten. Der Anfang der Seite ist im Suchtext, <strong>der Rest kann fehlen</strong>.</td>
+    <td>{% if counts.schleife %}<a class="button secondary" href="/seiten/pruefen?grund=schleife">durchgehen</a>{% endif %}</td>
+  </tr>
   </tbody>
 </table>
-<p>{% if ab %}<a href="/seiten?ab={{ [0, ab - 50]|max }}">← zurück</a> {% endif %}{% if more %}<a href="/seiten?ab={{ more }}">weiter →</a>{% endif %}</p>
-{% else %}<p class="empty">Keine Seiten zum Ansehen.</p>{% endif %}
+<p class="muted small">Jede Entscheidung von Hand wird mit dem Seitenbild als Trainingsbeispiel abgelegt: <code>{{ training }}</code> (je Seite ein Bild und eine JSON-Datei mit „erkannt“ und „richtig“).</p>
+{% for key, rows in first.items() if rows %}
+<h2>{{ titles[key] }} – die ersten</h2>
+<ul class="plain">
+  {% for r in rows %}<li><a href="/seiten/pruefen?grund={{ key }}&amp;nach={{ r.doc_id }}-{{ r.page - 1 }}">{{ r.filename }}, Seite {{ r.page }}</a> <span class="muted small">{% if r.project %}· {{ r.project }} {% endif %}· {{ r.hint }}</span></li>{% endfor %}
+</ul>
+{% endfor %}
 {% endblock %}

@@ -1,6 +1,6 @@
 # Übergabe – Projektakte
 
-Stand: 26. November 2026, Version 0.5.0 plus „Unveröffentlicht“ (siehe CHANGELOG.md).
+Stand: 29. November 2026, Version 0.5.0 plus „Unveröffentlicht“ (siehe CHANGELOG.md).
 Diese Datei fasst alles zusammen, was man zum Weiterarbeiten braucht – in einem neuen Chat, mit
 einem anderen Werkzeug oder selbst. Ausführliches steht in den verlinkten Dateien.
 
@@ -360,8 +360,12 @@ Dienst (`tests/test_seitenmodell_real.py`) lief beim Nutzer durch (5 bestanden).
   (Stufe 1), `vision.VisionPass._store_reading`/`_write_document`, `bericht.py`, `web.py` (`doc_state`, `/seiten`).
 - **Einstellungen beim Nutzer**: `VISION_URL=http://<spark-ip>:8767/v1`, `VISION_CONCURRENCY=8`, `VISION_DPI` nicht
   setzen (175), `VISION_TIMEOUT=600`, `TESSERACT=0` (bewusst aus).
-- **Nach einem Update** werden die PDFs einmal neu gelesen und zusammengesetzt (Profilmarke `:seitenmodell2:`); schon
+- **Nach einem Update** werden die PDFs einmal neu gelesen und zusammengesetzt (Profilmarke `:seitenmodell3:`); schon
   gelesene Seiten fragt das Modell nicht noch einmal.
+- **Seiten von Hand prüfen**: `/seiten` (Gruppen mit Zahlen), `/seiten/pruefen?grund=unsicher|abweichung|schleife`
+  (eine Seite nach der anderen mit Seitenbild, beiden Texten, Entscheidungen). Entscheidungen → `page_types`
+  (`typ_modell`, `wahl`, `text_hand`, `geprueft`; Migration 22) und als Trainingsdaten nach `DATA_DIR/training`
+  (`training.py`, `seitenbild.py`).
 - **Prüfen ohne Durchklicken**: `docker compose exec app python -m projektakte.bericht` (nur Zahlen, darf in einen Chat)
   – Meldungen fehlgeschlagener Dokumente/Seiten, Typen, Textquellen, Deckung. Seiten zum Ansehen: `/seiten`.
 - **Offen** (ROADMAP 19): alten Lese-Weg entfernen (Tesseract, pypdf-Auslese, Bildlesen über das große Modell – wird
@@ -407,7 +411,7 @@ nichts wird gefiltert. Tippfehler (`tippfehler.py`): Wörter ohne Treffer werden
 korrigiert („meinten Sie …?“). Zu prüfen im Büro: Trefferquote der Regeln auf echten Titelseiten (Dokumentseite zeigt
 „aus dem Inhalt: „…““), welche Arten das Modell vorschlägt (`SELECT doc_type, doc_type_method, COUNT(*) FROM documents
 GROUP BY 1, 2`), wie lange das Nachtragen und die Modellfragen bei der echten Ablage dauern, ob die Korrekturen passen.
-Einzelheiten: README „Suche“, DECISIONS „Dokumentarten und Tippfehler in der Suche“. Letzte DB-Migration: 21.
+Einzelheiten: README „Suche“, DECISIONS „Dokumentarten und Tippfehler in der Suche“. Letzte DB-Migration: 22.
 
 ## 8. Offene Punkte, nach Wichtigkeit
 

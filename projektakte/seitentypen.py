@@ -7,6 +7,7 @@ from __future__ import annotations
 import sqlite3
 
 TYPES = ("Text", "Plan", "Foto", "Leer", "Unsicher")  # ai.seitenmodell.TYPES
+WRITTEN = ("Text", "Unsicher")  # types whose raw text, if the model gave one, is the page's text
 LOOP = "Schleife"
 NONE = "ohne"  # the search filter's value for pages without a type
 # how a page got its type (page_types.source)
@@ -53,37 +54,43 @@ def compose(stage1: dict[int, str], rows: dict, segments: dict | None = None) ->
     - Headers and footers that come back on the pages of the document stay once (seitentext.texts_of_blocks).
 
     Returns the texts and, per typed page, (where its text is from, coverage of the model's words by the layer)."""
-    from .seitentext import compose_layer, parse_blocks, texts_of_blocks
+    from .seitentext import MIN_COVERAGE, compose_layer, parse_blocks, texts_of_blocks
 
     out = dict(stage1)
     blocks: dict[int, list] = {}
-    info: dict[int, tuple[str | None, float | None]] = {}
+    info: dict[int, tuple] = {}  # page → (where the text is from, coverage, the layer's text if it gave way)
     for n, r in rows.items():
         raw = (r["raw"] or "").strip()
         has_text = bool((stage1.get(n) or "").strip())
-        if r["typ"] == "Leer" and r["source"] == BY_HAND:  # a person looked at the page: it has no text
+        if (r["text_hand"] or "").strip():  # corrected by a person: that is the page's text
+            out[n] = r["text_hand"].strip()
+            info[n] = (HUMAN, None, None)
+        elif r["typ"] == "Leer" and r["source"] == BY_HAND:  # a person looked at the page: it has no text
             out[n] = ""
-            info[n] = (HUMAN, None)
+            info[n] = (HUMAN, None, None)
         elif r["layer"]:
             lines = (segments or {}).get(n)
-            if r["typ"] == "Text" and lines:
-                blocks[n], share, origin = compose_layer(lines, raw, schleife=bool(r["schleife"]), finish=r["finish"])
-                info[n] = (origin, share)
+            if r["typ"] in WRITTEN and lines:
+                blocks[n], share, origin = compose_layer(lines, raw, schleife=bool(r["schleife"]), finish=r["finish"],
+                                                         force=r["wahl"])
+                # the layer's text beside the model's, for a person to compare (also after they chose)
+                apart = share is not None and share < MIN_COVERAGE
+                info[n] = (origin, share, stage1.get(n) if origin == FROM_MODEL or apart else None)
             else:
-                info[n] = (LAYER if has_text else None, None)
-        elif r["typ"] == "Text" and raw:
+                info[n] = (LAYER if has_text else None, None, None)
+        elif r["typ"] in WRITTEN and raw:
             blocks[n] = parse_blocks(raw)
-            info[n] = (FROM_MODEL, None)
+            info[n] = (FROM_MODEL, None, None)
         elif r["typ"] == "Leer" and r["source"] == MODEL:
             out[n] = ""
-            info[n] = (FROM_MODEL, None)
+            info[n] = (FROM_MODEL, None, None)
         else:
-            info[n] = (STAGE1 if has_text else None, None)
+            info[n] = (STAGE1 if has_text else None, None, None)
     for n, text in texts_of_blocks(blocks).items():
         if text.strip():
             out[n] = text
         elif not rows[n]["layer"]:  # the model wrote nothing usable: the text of the first stage stands
-            info[n] = (STAGE1 if (stage1.get(n) or "").strip() else None, None)
+            info[n] = (STAGE1 if (stage1.get(n) or "").strip() else None, None, None)
     return out, info
 
 
@@ -93,9 +100,10 @@ def final_texts(stage1: dict[int, str], rows: dict, segments: dict | None = None
 
 
 def note_sources(conn: sqlite3.Connection, doc_id: int, info: dict) -> None:
-    """Record where each page's text is from and how well the text layer agrees with the model (no commit)."""
-    conn.executemany("UPDATE page_types SET quelle = ?, deckung = ? WHERE doc_id = ? AND page = ?",
-                     [(origin, share, doc_id, n) for n, (origin, share) in info.items()])
+    """Record where each page's text is from, how well the text layer agrees with the model, and the layer's
+    text where it is not what the page shows (no commit)."""
+    conn.executemany("UPDATE page_types SET quelle = ?, deckung = ?, ebene = ? WHERE doc_id = ? AND page = ?",
+                     [(origin, share, layer_text, doc_id, n) for n, (origin, share, layer_text) in info.items()])
 
 
 def counts(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
@@ -129,51 +137,135 @@ def label(typ: str | None, *, kopf: str | None = None, schleife: bool = False) -
     return _WORDS.get(typ, typ)
 
 
+def _again(conn: sqlite3.Connection, doc_id: int) -> None:
+    """The document is read again at the next pass: its pages' texts are made anew from what is stored (the model
+    is not asked)."""
+    conn.execute("UPDATE documents SET incomplete = 1, extract_profile = '', retry_after = NULL WHERE id = ?", (doc_id,))
+
+
 def set_by_hand(conn: sqlite3.Connection, doc_id: int, page: int, typ: str) -> bool:
-    """A person types a page the model saw (``source`` mensch; the model's guess and raw text stay). The document
-    is read again at the next indexing pass – its pages' texts are made anew from what is stored, the model is
-    not asked. False if the page has no type yet. No commit."""
+    """A person types a page the model saw (``source`` mensch; what the model said stays in ``typ_modell``, its
+    guess and raw text stay too). False if the page has no type yet. No commit."""
     if typ not in TYPES:
         raise ValueError(f"unbekannter Seitentyp: {typ!r}")
-    done = conn.execute("UPDATE page_types SET typ = ?, source = ? WHERE doc_id = ? AND page = ?",
-                        (typ, BY_HAND, doc_id, page)).rowcount
-    if not done:
-        return False
-    conn.execute("UPDATE documents SET incomplete = 1, extract_profile = '', retry_after = NULL WHERE id = ?", (doc_id,))
-    return True
+    done = conn.execute(
+        "UPDATE page_types SET typ_modell = CASE WHEN source = ? THEN typ_modell ELSE typ END, typ = ?, source = ?, "
+        "geprueft = 1 WHERE doc_id = ? AND page = ?", (BY_HAND, typ, BY_HAND, doc_id, page)).rowcount
+    if done:
+        _again(conn, doc_id)
+    return bool(done)
 
 
-# pages a person may want to look at: the model was unsure, the service cut a loop short, or the text layer was
-# not what the page shows (the model's text is used instead)
-REVIEW_WHERE = ("((t.typ = 'Unsicher' AND t.source != 'mensch') OR t.schleife = 1 "
-                "OR (t.layer = 1 AND t.quelle = 'modell'))")
+def choose_text(conn: sqlite3.Connection, doc_id: int, page: int, wahl: str) -> bool:
+    """A person chose which text is the page's: the text layer's ("ebene") or the model's ("modell")."""
+    if wahl not in (LAYER, FROM_MODEL):
+        raise ValueError(f"unbekannte Wahl: {wahl!r}")
+    done = conn.execute("UPDATE page_types SET wahl = ?, geprueft = 1 WHERE doc_id = ? AND page = ?",
+                        (wahl, doc_id, page)).rowcount
+    if done:
+        _again(conn, doc_id)
+    return bool(done)
+
+
+def set_text(conn: sqlite3.Connection, doc_id: int, page: int, text: str) -> bool:
+    """A person corrected the page's text (empty: the correction is taken back)."""
+    done = conn.execute("UPDATE page_types SET text_hand = ?, geprueft = 1 WHERE doc_id = ? AND page = ?",
+                        ((text or "").strip() or None, doc_id, page)).rowcount
+    if done:
+        _again(conn, doc_id)
+    return bool(done)
+
+
+def mark_checked(conn: sqlite3.Connection, doc_id: int, page: int) -> bool:
+    """A person looked at the page and it is fine as it is."""
+    return bool(conn.execute("UPDATE page_types SET geprueft = 1 WHERE doc_id = ? AND page = ?",
+                             (doc_id, page)).rowcount)
+
+
+# Pages a person may want to look at, by reason. Only "unsicher" needs a decision: such a page was not written
+# out, it has no text of the model. The other two were handled (the model's text is used; the loop was cut short)
+# and are listed for a check.
+UNSURE, APART, LOOPED = "unsicher", "abweichung", "schleife"
+REASONS = {
+    UNSURE: "t.typ = 'Unsicher' AND t.source != 'mensch'",
+    APART: "t.layer = 1 AND t.quelle = 'modell'",
+    LOOPED: "t.schleife = 1",
+}
+REASON_TITLES = {UNSURE: "Modell unsicher", APART: "Textebene passt nicht zur Seite", LOOPED: "Schleife gekürzt"}
+REVIEW_WHERE = "(t.geprueft = 0 AND (" + " OR ".join(f"({cond})" for cond in REASONS.values()) + "))"
+
+
+def reason(row) -> str | None:
+    """Why a page is listed (the first reason that holds)."""
+    if row["typ"] == "Unsicher" and row["source"] != BY_HAND:
+        return UNSURE
+    if row["layer"] and row["quelle"] == FROM_MODEL:
+        return APART
+    return LOOPED if row["schleife"] else None
 
 
 def hint(row) -> str | None:
     """Why a page is listed for a look, as shown beside it."""
-    if row["layer"] and row["quelle"] == FROM_MODEL:
+    why = reason(row)
+    if why == UNSURE:
+        guess = f"vermutlich {row['kopf']}" if row["kopf"] and row["kopf"] != "Unsicher" else "ohne Vermutung"
+        sure = f", Sicherheit {round(row['sicherheit'] * 100)} %" if row["sicherheit"] is not None else ""
+        return f"Modell unsicher ({guess}{sure}) – nicht abgeschrieben, die Seite hat kein Suchtext vom Modell"
+    if why == APART:
         share = row["deckung"]
-        return ("Textebene passt nicht zur Seite – Text des Modells verwendet"
-                + (f" (Deckung {round(share * 100)} %)" if share is not None else ""))
-    if row["schleife"]:
-        return "Schleife des Modells – Text gekürzt"
-    if row["typ"] == "Unsicher" and row["source"] != BY_HAND:
-        return "Modell unsicher – Seite hat nur den Text aus der Datei"
+        return ("Textebene passt nicht zur Seite"
+                + (f" (nur {round(share * 100)} % der gelesenen Wörter stehen in ihr)" if share is not None else "")
+                + " – der Text des Modells wird verwendet")
+    if why == LOOPED:
+        return "Schleife des Modells – der Text wurde an der Wiederholung gekürzt"
     return None
 
 
-def to_review(conn: sqlite3.Connection, limit: int = 100, offset: int = 0, doc_id: int | None = None) -> list[dict]:
-    """Pages to look at (REVIEW_WHERE), with their document; of one document or of all (oldest document first)."""
-    where, args = REVIEW_WHERE, []
+def review_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """Pages to look at per reason (a page with two reasons counts under the first)."""
+    done: list[str] = []
+    out = {}
+    for key, cond in REASONS.items():
+        before = "".join(f" AND NOT ({c})" for c in done)
+        out[key] = conn.execute(f"SELECT COUNT(*) FROM page_types t WHERE t.geprueft = 0 AND ({cond}){before}").fetchone()[0]
+        done.append(cond)
+    return out
+
+
+def _review_where(grund: str | None) -> str:
+    if grund is None:
+        return REVIEW_WHERE
+    keys = list(REASONS)
+    before = "".join(f" AND NOT ({REASONS[k]})" for k in keys[:keys.index(grund)])
+    return f"(t.geprueft = 0 AND ({REASONS[grund]}){before})"
+
+
+def to_review(conn: sqlite3.Connection, grund: str | None = None, limit: int = 100, offset: int = 0, *,
+              doc_id: int | None = None, after: tuple[int, int] | None = None) -> list[dict]:
+    """Pages to look at, with their document, in the order of documents and pages: of one reason or all, of one
+    document or all, ``after`` (document id, page): only those behind that page."""
+    where, args = _review_where(grund), []
     if doc_id is not None:
         where += " AND t.doc_id = ?"
         args.append(doc_id)
+    if after is not None:
+        where += " AND (t.doc_id, t.page) > (?, ?)"
+        args += list(after)
     rows = conn.execute(
-        "SELECT t.doc_id, t.page, t.typ, t.kopf, t.sicherheit, t.schleife, t.source, t.layer, t.quelle, t.deckung, "
-        "d.filename, d.rel_path, d.project FROM page_types t JOIN documents d ON d.id = t.doc_id "
-        f"WHERE {where} ORDER BY t.doc_id, t.page LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
+        "SELECT t.*, d.filename, d.rel_path, d.project, d.ext, d.pages FROM page_types t "
+        f"JOIN documents d ON d.id = t.doc_id WHERE {where} ORDER BY t.doc_id, t.page LIMIT ? OFFSET ?",
+        (*args, limit, offset)).fetchall()
     return [dict(r) | {"label": label(r["typ"], kopf=r["kopf"], schleife=bool(r["schleife"])) or r["typ"],
-                       "hint": hint(r)} for r in rows]
+                       "hint": hint(r), "grund": reason(r)} for r in rows]
+
+
+def position(conn: sqlite3.Connection, grund: str, doc_id: int, page: int) -> tuple[int, int]:
+    """(which one of how many) a page is among those to look at for a reason."""
+    where = _review_where(grund)
+    total = conn.execute(f"SELECT COUNT(*) FROM page_types t WHERE {where}").fetchone()[0]
+    before = conn.execute(f"SELECT COUNT(*) FROM page_types t WHERE {where} AND (t.doc_id, t.page) < (?, ?)",
+                          (doc_id, page)).fetchone()[0]
+    return before + 1, total
 
 
 def totals(conn: sqlite3.Connection) -> dict[str, int]:

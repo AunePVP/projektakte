@@ -573,7 +573,8 @@ class VisionPass:
         seitentypen.store(self.conn, task.doc_id, task.page, typ=reading.typ, kopf=reading.kopf,
                           sicherheit=reading.sicherheit, schleife=reading.schleife, finish=reading.finish,
                           layer=task.layer, raw=reading.raw or None)
-        written = page_text(parse_blocks(reading.raw)) if reading.typ == "Text" and not task.layer else ""
+        written = (page_text(parse_blocks(reading.raw)) if reading.typ in seitentypen.WRITTEN and not task.layer
+                   else "")
         cut = reading.typ == "Text" and reading.finish == "length" and not task.layer
         note = None
         if reading.typ == "Unsicher":
@@ -700,7 +701,8 @@ class VisionPass:
             seitentypen.note_sources(self.conn, doc_id, sources)
             pages = [Page(r["page"], texts[r["page"]]) for r in rows if texts[r["page"]].strip()]
             counted = [r for r in rows if not r["layer"]]
-            read = any(not t["layer"] and t["typ"] == "Text" and (t["raw"] or "").strip() for t in types.values())
+            read = any(not t["layer"] and t["typ"] in seitentypen.WRITTEN and (t["raw"] or "").strip()
+                       for t in types.values())
         else:
             pages = [Page(r["page"], r["text"]) for r in rows if r["text"].strip()]
             counted = rows

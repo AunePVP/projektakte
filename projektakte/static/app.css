@@ -373,3 +373,23 @@ table.list.rf-list form { margin: 0; }
 .rf-act-main { font-weight: 600; }
 .rf-act .detail { margin-top: .15rem; overflow-wrap: anywhere; }
 .rf-act .warn { color: var(--warn); }
+
+/* looking at pages by hand (/seiten/pruefen): the page image beside what is known about it */
+.pruefen { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 1.2rem; align-items: start; }
+.pruefen-bild { position: sticky; top: .6rem; }
+.pruefen-bild img { width: 100%; max-height: 88vh; object-fit: contain; object-position: top; background: #fff;
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.pruefen-daten h2 { margin-top: .8rem; }
+.pruefen-wahl button { font-size: 1.05rem; padding: .5rem 1.2rem; margin: .15rem .3rem .15rem 0; }
+.pruefen-wahl button.vorschlag { outline: 3px solid var(--info); outline-offset: 1px; }
+.pruefen-vergleich { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .8rem; }
+.pruefen-vergleich h3 { font-size: .95rem; margin: 0 0 .3rem; }
+pre.pruefen-text { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: .6rem .8rem; max-height: 46vh; overflow: auto; font-size: .88rem; margin-bottom: .5rem; }
+.pruefen-korrektur { margin-top: 1rem; }
+.pruefen-korrektur textarea { width: 100%; font: inherit; font-size: .9rem; margin: .4rem 0; }
+.pruefen-ok { margin-top: .8rem; }
+@media (max-width: 900px) {
+  .pruefen, .pruefen-vergleich { grid-template-columns: minmax(0, 1fr); }
+  .pruefen-bild { position: static; }
+}

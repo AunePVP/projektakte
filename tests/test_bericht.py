@@ -56,3 +56,13 @@ def test_main_prints_the_report(index, tmp_path, capsys, monkeypatch):
     assert bericht.main(["--db", str(tmp_path / "x.sqlite3")]) == 0
     out = capsys.readouterr().out
     assert "Dokumente: 3" in out
+
+
+def test_report_says_why_pages_are_listed_for_a_look(index):
+    conn, _root = index
+    data = bericht.collect(conn)
+    assert data["ansehen"]["grund"] == {"unsicher": 1, "abweichung": 0, "schleife": 1}
+    assert data["ansehen"]["unsicher_vermutung"] == {"Plan": 1}
+    assert data["ansehen"]["unsicher_sicherheit"] == {"unter 50 %": 1, "50–80 %": 0, "ab 80 %": 0}
+    text = bericht.render(data)
+    assert "Seiten zum Ansehen: 2" in text and "Modell unsicher: 1" in text and "vermutet: 1 Plan" in text

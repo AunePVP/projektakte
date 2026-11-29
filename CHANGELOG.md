@@ -16,7 +16,18 @@ Roadmap-Schritt.
   gelesen“); Seitentyp je Abschnitt; „Seiten zum Ansehen“ (Modell unsicher, Schleife, Textebene passt nicht zur Seite)
   mit Zuordnung von Hand, Übersicht `/seiten`; ein Bauvorhaben mit genau einem Unterprojekt und ohne eigene Dateien
   öffnet gleich das Unterprojekt.
-- **Bericht in Zahlen**: `python -m projektakte.bericht` (nur Zählungen, zum Weitergeben).
+- **Bericht in Zahlen**: `python -m projektakte.bericht` (nur Zählungen, zum Weitergeben), auch: warum Seiten zum
+  Ansehen gelistet sind und was das Modell bei unsicheren Seiten vermutet hat.
+- **Seiten von Hand prüfen, neu**: `/seiten` erklärt die drei Gruppen mit ihren Zahlen; „Durchgehen“ zeigt je Seite
+  das Seitenbild (`/dokumente/{id}/seite/{n}.jpg`, wie es ans Modell ging), den Grund in Klartext, Textebene und
+  Modelltext nebeneinander zur Auswahl, ein Feld zum Berichtigen – und geht danach zur nächsten Seite (Migration 22).
+- **Trainingsdaten**: Jede Entscheidung von Hand schreibt Seitenbild und JSON (`erkannt`/`richtig`) nach
+  `DATA_DIR/training`; `python -m projektakte.training` schreibt alle bisherigen neu.
+- **Scan-Erkennung**: Eine Seite, deren Text ganz unsichtbar über einem Bild liegt (OCR-Ebene), ist ein Scan, auch
+  bei kleinem oder grobem Bild – dort gilt der Text des Modells, ohne dass die Seite als Abweichung gelistet wird.
+  PDFs werden dafür noch einmal neu gelesen (ohne das Modell zu fragen).
+- **Ordnerhinweise**: „warten auf Bildauswertung“, „nur angezeigt“, „ohne Text“ und „nicht gelesen“ statt pauschal
+  „nicht vollständig gelesen“.
 - **Entfernt**: Seitenexport `python -m projektakte.ocr_testseiten`.
 
 - **Eigenes Seitenmodell für die Bildauswertung** (`VISION_URL`, `VISION_MODEL`, `VISION_API_KEY`): Der Dienst auf

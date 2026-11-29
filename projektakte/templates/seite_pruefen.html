@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Seite prüfen{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/seiten">Seiten zum Ansehen</a> ›
+  {% for key, title in titles.items() %}{% if key == grund %}<strong>{{ title }} ({{ counts[key]|de_num }})</strong>{% else %}<a href="/seiten/pruefen?grund={{ key }}">{{ title }} ({{ counts[key]|de_num }})</a>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% if not item %}
+<h1>{{ titles[grund] }}</h1>
+<p class="empty">{% if skipped %}Keine weiteren Seiten in dieser Gruppe. <a href="/seiten/pruefen?grund={{ grund }}">Von vorn</a>{% else %}Keine Seiten in dieser Gruppe.{% endif %} · <a href="/seiten">zur Übersicht</a></p>
+{% else %}
+<h1>{{ item.filename }} <span class="muted">· Seite {{ item.page }}{% if item.pages %} von {{ item.pages }}{% endif %}</span></h1>
+<p class="muted small">{{ place[0]|de_num }} von {{ place[1]|de_num }} in „{{ titles[grund] }}“{% if item.project %} · Projekt <a href="/projekte/{{ item.project }}">{{ item.project }}</a>{% endif %} · <a href="/dokumente/{{ item.doc_id }}?seite={{ item.page }}">ganzes Dokument</a> · <a href="/seiten/pruefen?grund={{ grund }}&amp;nach={{ item.doc_id }}-{{ item.page }}">überspringen →</a></p>
+<div class="pruefen">
+  <div class="pruefen-bild">
+    <a href="/dokumente/{{ item.doc_id }}/seite/{{ item.page }}.jpg" target="_blank" rel="noopener" title="In voller Größe öffnen"><img src="/dokumente/{{ item.doc_id }}/seite/{{ item.page }}.jpg" alt="Seite {{ item.page }} von {{ item.filename }}, wie das Modell sie gesehen hat" loading="eager"></a>
+    <p class="muted small">Das Seitenbild, wie es an das Modell ging. Klick öffnet es groß.</p>
+  </div>
+  <div class="pruefen-daten">
+    <p class="note {{ 'warn' if grund == 'unsicher' else 'info' }}"><strong>{{ titles[grund] }}:</strong> {{ item.hint }}</p>
+
+    {% if grund == 'unsicher' %}
+    <h2>Was ist das für eine Seite?</h2>
+    <form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/typ" class="pruefen-wahl">
+      <input type="hidden" name="grund" value="{{ grund }}">
+      {% for t in PAGE_TYPES if t != 'Unsicher' %}<button name="typ" value="{{ t }}"{% if t == item.kopf %} class="vorschlag" title="Vermutung des Modells"{% else %} class="secondary"{% endif %}>{{ t }}</button> {% endfor %}
+    </form>
+    <p class="muted small">Text = Schriftstück, das abgeschrieben gehört · Plan = Zeichnung · Foto · Leer = nichts darauf. {% if item.kopf and item.kopf != 'Unsicher' %}Hervorgehoben ist die Vermutung des Modells.{% endif %}</p>
+    {% if not item.raw %}<p class="muted small">Hinweis: Der Dienst hat diese Seite nicht abgeschrieben. Ordnest du sie als „Text“ zu, stimmt der Typ (und das Trainingsbeispiel), ein Suchtext entsteht aber erst, wenn du ihn unten einträgst oder der Dienst unsichere Seiten abschreibt.</p>{% endif %}
+    {% endif %}
+
+    {% if grund == 'abweichung' %}
+    <h2>Welcher Text stimmt mit dem Bild überein?</h2>
+    <div class="pruefen-vergleich">
+      <section>
+        <h3>Textebene (aus der Datei)</h3>
+        <pre class="pruefen-text">{{ item.ebene or '(nicht gespeichert – das Dokument wird beim nächsten Lauf neu gelesen, dann steht sie hier)' }}</pre>
+        <form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/wahl"><input type="hidden" name="grund" value="{{ grund }}"><button class="secondary" name="wahl" value="ebene"{{ ' disabled' if not item.ebene }}>Textebene verwenden</button></form>
+      </section>
+      <section>
+        <h3>Modell (vom Seitenbild gelesen) <span class="pill">wird gerade verwendet</span></h3>
+        <pre class="pruefen-text">{{ model_text or '(kein Text)' }}</pre>
+        <form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/wahl"><input type="hidden" name="grund" value="{{ grund }}"><button name="wahl" value="modell">Modelltext stimmt</button></form>
+      </section>
+    </div>
+    {% endif %}
+
+    {% if grund == 'schleife' %}
+    <h2>Was das Modell gelesen hat (an der Schleife gekürzt)</h2>
+    <pre class="pruefen-text">{{ model_text or '(kein Text)' }}</pre>
+    <form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/ok"><input type="hidden" name="grund" value="{{ grund }}"><button class="secondary">Passt so</button></form>
+    {% endif %}
+
+    <details class="pruefen-korrektur"{{ ' open' if item.text_hand }}>
+      <summary>Text selbst eintragen oder berichtigen</summary>
+      <form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/text">
+        <input type="hidden" name="grund" value="{{ grund }}">
+        <textarea name="text" rows="14" aria-label="Text der Seite">{{ item.text_hand or current or model_text }}</textarea>
+        <button class="secondary">Diesen Text für die Seite speichern</button>
+      </form>
+      <p class="muted small">Vorbelegt mit dem Text, der gerade im Index steht. Ein leeres Feld nimmt eine frühere Berichtigung zurück.</p>
+    </details>
+    {% if grund != 'schleife' %}<form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/ok" class="pruefen-ok"><input type="hidden" name="grund" value="{{ grund }}"><button class="secondary small">Nichts ändern – als angesehen abhaken</button></form>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

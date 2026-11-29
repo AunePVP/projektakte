@@ -236,19 +236,20 @@ def layer_blocks(segments: list, model_blocks: list[Block]) -> list[Block]:
     return out
 
 
-def compose_layer(segments: list, raw: str | None, *, schleife: bool = False,
-                  finish: str | None = None) -> tuple[list[Block], float | None, str]:
+def compose_layer(segments: list, raw: str | None, *, schleife: bool = False, finish: str | None = None,
+                  force: str | None = None) -> tuple[list[Block], float | None, str]:
     """The blocks of a page with a real text layer, how much of what the model read the layer has (coverage,
     None if not comparable) and where the text is from: "ebene" – the layer's text, in the model's blocks if
     there are any – or "modell": the layer has less than MIN_COVERAGE of the words the model read on the page
     (a font without a usable character map, hidden text, a page that is mostly an image), so the page's text is
-    what the model saw. A model answer that is not whole (loop cut short, cut off) never replaces the layer."""
+    what the model saw. A model answer that is not whole (loop cut short, cut off) never replaces the layer.
+    ``force``: what a person chose for this page ("ebene" or "modell"), whatever the coverage."""
     model_blocks = [b for b in parse_blocks(raw or "") if b.text.strip() or b.box is not None]
     if not any(b.text.strip() for b in model_blocks):
         rows = [" ".join(s[4].strip() for s in row) for row in _rows([s for s in segments if str(s[4]).strip()])]
         return ([Block("Text", "\n".join(rows), None)] if rows else []), None, "ebene"
     share = coverage(page_text(model_blocks), " ".join(str(s[4]) for s in segments))
     whole = not schleife and finish != "length"
-    if share is not None and share < MIN_COVERAGE and whole:
+    if force == "modell" or (force != "ebene" and share is not None and share < MIN_COVERAGE and whole):
         return model_blocks, share, "modell"
     return layer_blocks(segments, model_blocks), share, "ebene"

@@ -1524,7 +1524,7 @@ Kopf- und Fußzeilenregel, zu CAD-Plänen und zu „Alles neu lesen“.
   (`source = mensch`). Die Schätzung und der Rohtext des Modells bleiben – die Zuordnungen von Hand sind zugleich
   Trainingsdaten für den Typ-Kopf.
 - *Alles nach der Antwort des Modells ist wiederholbar*: Typ und Rohtext bleiben je Datei-Inhalt gespeichert. Ändert
-  sich der Leser oder eine Regel (Profilmarke `:seitenmodell2:`), wird die Datei neu gelesen (ohne Tesseract schnell)
+  sich der Leser oder eine Regel (Profilmarke `:seitenmodell3:`), wird die Datei neu gelesen (ohne Tesseract schnell)
   und neu zusammengesetzt, ohne das Modell noch einmal zu fragen. Der laufende erste Lauf ist deshalb nicht verloren.
 - *Alle Seiten gehen ans Modell*, auch leere und solche ohne Bild: Ob eine Seite leer ist, zeigt erst das Zeichnen.
   `VISION_SKIP_CAD` spielt mit dem Seitenmodell keine Rolle mehr. Grenzen: 5.000 Seiten je Datei, 20 s Zeichnen je
@@ -1545,4 +1545,27 @@ Kopf- und Fußzeilenregel, zu CAD-Plänen und zu „Alles neu lesen“.
   Abschnitt) bleibt, bekommt aber jetzt echte Absätze und Überschriften als Eingabe. Größe und Überlappung sind mit der
   Fake-KI eingestellt und werden erst geändert, wenn sie mit echten Fragen gemessen sind (Schritt 17) – ohne Messung
   wäre das Raten.
+
+## Seiten von Hand prüfen und Trainingsdaten (29. November 2026)
+
+Der Nutzer fand die erste Liste „Seiten zum Ansehen“ unbrauchbar: rund 11.000 Einträge ohne Erklärung, ohne das Bild
+der Seite, ohne Vergleich der Texte, ohne Weg zur nächsten Seite.
+- *Drei Gruppen, getrennt gezählt und erklärt*: Nur „Modell unsicher“ ist ein Mangel (der Dienst schreibt solche Seiten
+  nicht ab, sie haben keinen Suchtext vom Modell). „Textebene passt nicht zur Seite“ und „Schleife gekürzt“ sind
+  bereits behandelt und stehen nur zur Kontrolle dort.
+- *Eine Seite nach der anderen*, mit dem Seitenbild, wie es ans Modell ging (PDFium im Leseprozess, nie im
+  Webprozess), dem Grund in Klartext, beiden Texten nebeneinander und den möglichen Entscheidungen; danach die
+  nächste. Dafür bleibt der Text der Textebene bei Seiten gespeichert, wo er dem Modell weichen musste.
+- *Ein Mensch entscheidet endgültig*: Typ, Wahl der Textquelle und berichtigter Text haben Vorrang vor jeder Regel
+  und überstehen das Neu-Lesen (je Datei-Inhalt). Was das Modell gesagt hatte, bleibt daneben gespeichert.
+- *Entscheidungen sind Trainingsdaten* (Wunsch des Nutzers): Bild und JSON je Seite in `DATA_DIR/training`, benannt
+  nach Inhalts-Hash und Seite (erneutes Entscheiden überschreibt das Paar). Geschrieben bei jeder Entscheidung; das
+  Schreiben darf eine Entscheidung nie scheitern lassen.
+- *OCR-Ebenen an unsichtbarem Text erkennen*: Viele „Abweichungen“ sind alte Scans mit schlechter OCR-Ebene, deren
+  Bild die bisherige Regel (halbe Seite, 1 MP) nicht als Scan erkannte. Unsichtbarer Text über einem Bild ist das
+  sichere Zeichen einer OCR-Ebene; solche Seiten sind Scans und stehen nicht mehr als Abweichung in der Liste.
+- *Unsichere Seiten mit Text*: Schickt der Dienst künftig auch bei „Unsicher“ eine Abschrift mit, wird sie verwendet
+  (die Seite bleibt als unsicher markiert). Heute schickt er keine – das zu ändern ist Sache des Dienstes.
+- *Hinweise sagen, was ist*: Ein Dokument in einem nicht gelesenen Ordner ist „nur angezeigt“, eines ohne Text
+  (Plan, Foto) „ohne Text“, eines in Arbeit „wartet“ – nur was wirklich nicht gelesen werden konnte, ist eine Warnung.
 
