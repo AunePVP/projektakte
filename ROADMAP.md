@@ -91,7 +91,15 @@ der echten KI-Dienste prüfen und in docs/ki-dienste.md eintragen, Schwellwerte 
     mit echten Fragen vergleichen – erst dann ändern.
   - [ ] Dokumentart (Baugenehmigung, Brandschutzkonzept …) aus dem Seitenmodell (eigener Kopf) statt vom großen
     Modell – Idee des Nutzers, später.
-  - [ ] Zuordnungen von Hand als Trainingsdaten für den Typ-Kopf ausgeben.
+  - [x] Zuordnungen von Hand als Trainingsdaten ausgeben (`DATA_DIR/training`, `python -m projektakte.training`).
+  - [x] Seiten von Hand prüfen mit Seitenbild, beiden Texten und Entscheidung (`/seiten/pruefen`).
+  - [x] Bildgröße für das Modell in Projektakte begrenzen (1664 × 2048, auch Bilddateien).
+  - [ ] **Unsichere Seiten** (am 30.11. beim Nutzer 16.441, alle ohne Suchtext vom Modell): im Dienst lösen
+    (bei Vermutung „Text“ trotzdem abschreiben oder Schwelle des Typ-Kopfs senken); Projektakte verwendet eine
+    mitgeschickte Abschrift bereits.
+  - [ ] **Fotos, die das Modell für Text hält**: mit dem Nutzer klären, ob Kamerafotos (JPG mit Kameradaten) nie
+    abgeschrieben werden sollen – fotografierte Schriftstücke gingen dann verloren.
+  - [ ] „fertig, n übersprungen“ in der Projektliste erklären (welche Dateien, warum).
 
 ## Phase B – Ideen (nur mit benanntem Nutzen)
 

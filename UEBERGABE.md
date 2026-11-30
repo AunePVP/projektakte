@@ -1,8 +1,92 @@
 # Übergabe – Projektakte
 
-Stand: 29. November 2026, Version 0.5.0 plus „Unveröffentlicht“ (siehe CHANGELOG.md).
+Stand: 30. November 2026, Version 0.5.0 plus „Unveröffentlicht“ (siehe CHANGELOG.md).
 Diese Datei fasst alles zusammen, was man zum Weiterarbeiten braucht – in einem neuen Chat, mit
 einem anderen Werkzeug oder selbst. Ausführliches steht in den verlinkten Dateien.
+
+---
+
+## 0. Stand für den nächsten Chat (30. November 2026) – zuerst lesen
+
+**Was der Nutzer will.** Fragen zu Projekten stellen und fundierte Antworten mit Zitaten bekommen. Dafür muss schon
+die Indexierung hochwertig sein: richtig gelesener Text, sinnvolle Abschnitte, gute Embeddings. Er will ein schlankes
+Projekt, keine halb fertigen Stränge und keine Fehler, die erst nach Wochen in der Oberfläche auffallen. Er hat
+freigestellt, Teile neu zu bauen, und will nicht nach jedem Detail gefragt werden – Entscheidungen treffen, begründen,
+in DECISIONS.md festhalten. Rückfragen nur, wo nur er entscheiden kann.
+
+**Wie er arbeitet.** Er schreibt kurz und schnell (Tippfehler), auf Deutsch. Projektakte läuft bei ihm in Docker auf
+der DGX Spark (`~/projektakte`, `deploy/`), der Seitendienst ebenfalls dort (Port 8767). Aus einer Cloud-Sitzung ist
+nichts davon erreichbar: Er führt Befehle aus und schickt Ausgaben oder Bildschirmfotos. Echte Projektdaten gehören
+nicht ins Repository. Update bei ihm: `cd ~/projektakte && git pull`, dann `cd deploy && docker compose up -d --build`.
+
+**Was in dieser Sitzung (24.–30.11.) gebaut wurde** – alles auf `claude/lucid-cerf-h2058c`, Suite grün (2.391 Tests):
+1. **Eigenes Seitenmodell angebunden** (`VISION_URL`; Nemotron Parse mit Typ-Kopf, Dienst im Repository
+   `nemotron-tune`, auf GitHub liegt davon nur eine README – der Dienst-Code ist von hier nicht einsehbar). Je Seite
+   ein Typ: Text, Plan, Foto, Leer, Unsicher. Der Test gegen den echten Dienst lief beim Nutzer durch (5 bestanden).
+2. **PDF-Lesen neu und schlank** (`pdfseiten.py`): nur noch PDFium für Text, Zeilenlage, Scan-Erkennung und Seitenbild.
+   Anlass: pypdf zerriss Wörter im Blocksatz („Dachflächenwass er“) – nachgestellt und mit PDFium behoben.
+3. **Text je Seite** (`seitentypen.compose`, `seitentext.compose_layer`): Seiten mit echter Textebene behalten die
+   exakten Wörter des PDFs, die Gliederung (Absätze, Überschriften, Spalten, Kopf-/Fußzeilen) kommt aus den Blöcken des
+   Modells. Deckung zwischen Textebene und Modell je Seite gespeichert; unter 50 % gilt der Text des Modells.
+4. **Alles nach der Antwort des Modells ist wiederholbar**: Typ und Rohtext bleiben je Datei-Inhalt in `page_types`.
+   Ändert sich Leser oder Regel (Profilmarke, zurzeit `:seitenmodell3:`), werden die PDFs neu gelesen und
+   zusammengesetzt, ohne das Modell zu fragen.
+5. **Seiten von Hand prüfen** (`/seiten`, `/seiten/pruefen`): Seitenbild, Grund, beide Texte, Entscheidung, nächste
+   Seite. Entscheidungen haben Vorrang vor jeder Regel und werden als **Trainingsdaten** nach `DATA_DIR/training`
+   geschrieben (Bild höchstens 1664 × 2048 + JSON mit `erkannt`/`richtig`).
+6. **Bericht in Zahlen**: `docker compose exec app python -m projektakte.bericht` – nur Zählungen, darf in einen Chat.
+7. Anzeige: Lesestand je Dokument, Seitentyp je Abschnitt, Ordnerhinweise (wartet / nur angezeigt / ohne Text / nicht
+   gelesen), Bauvorhaben mit genau einem Unterprojekt öffnet das Unterprojekt, Suchfilter „Seitentyp“.
+
+**Zahlen vom Server des Nutzers (30.11., aus einem Bildschirmfoto, Lauf noch nicht fertig):** Seiten zum Ansehen –
+Modell unsicher 16.441, Textebene passt nicht zur Seite 6.018, Schleife gekürzt 152. Den Bericht
+(`python -m projektakte.bericht`) hat der Nutzer noch nicht geschickt; ohne ihn sind Ursachen nur Vermutung.
+
+**Was als Nächstes ansteht (in dieser Reihenfolge):**
+1. **Bericht vom Nutzer holen** und auswerten: Anteil „Unsicher“ an allen Seiten, was das Modell dabei vermutet und
+   wie sicher, Verteilung der Deckung (Schwelle 50 % ist gesetzt, nicht gemessen), häufigste Fehlermeldungen.
+2. **16.441 unsichere Seiten sind die größte Lücke im Index**: Der Dienst schreibt „Unsicher“ nicht ab, ohne Tesseract
+   haben diese Seiten keinen Suchtext. Lösung liegt im Dienst (bei „Unsicher“ mit Vermutung Text trotzdem abschreiben,
+   oder die Schwelle des Typ-Kopfs senken). Projektakte ist vorbereitet: Schickt der Dienst bei „Unsicher“ Text mit,
+   wird er verwendet. Von Hand zuzuordnen ist bei dieser Menge keine Lösung – mit dem Nutzer klären.
+3. **Fotos, die das Modell für Text hält** (Handyfoto einer Pinnwand wurde abgeschrieben, mit Schleife): Der Nutzer
+   will Fotos nicht abgeschrieben haben. Heute: auf der Prüfseite „Foto“ wählen (nimmt den Text aus dem Index, wird
+   Trainingsbeispiel). Offene Frage an ihn: feste Regel für Kamerafotos (JPG mit Kameradaten nie abschreiben)?
+   Achtung: Mit dem Handy fotografierte Schriftstücke gingen dann verloren.
+4. **Alten Lese-Weg entfernen** (ROADMAP 19): pypdf-Auslese, Tesseract (auch aus dem Docker-Image), Zusammensetzen
+   eingebetteter Bilder, Bildlesen über das große Modell mit Schleifenerkennung, CAD-Aufräumen, Nachprüfung älterer
+   PDFs, `LLM_VISION` – rund 2.500 Zeilen in `extract.py`, `vision.py`, `ai/llm.py`, `ai/repetition.py` und etwa 17
+   Testdateien. Mit `VISION_URL` wird davon für PDFs nichts mehr ausgeführt. Folgen bedenken: Demo und Fake-KI lesen
+   dann keine Bilder mehr (Evaluationssatz und Tests zum Demo-Fluchtwegplan anpassen); ohne `VISION_URL` bleiben Scans
+   ungelesen. Der Nutzer will das ausdrücklich (schlanker).
+5. **Antwortqualität messen** (Schritt 17, Abschnitt 7) – mit den echten Modellen noch nie gemessen. Erst danach
+   Abschnittsgröße (900 Zeichen) und Überlappung ändern; beides ist mit der Fake-KI eingestellt.
+6. Tabellen im Rohtext des Modells (LaTeX `\begin{tabular}`) werden unverändert indexiert – umformen, sobald der
+   Nutzer entschieden hat, wie (ROADMAP 18).
+7. Dokumentart (Baugenehmigung …): Code unverändert, das große Modell wird für unklare Dokumente einzeln gefragt. Der
+   Nutzer meint, es laufe nicht mehr – nicht untersucht. Seine Idee für später: eigener Kopf im Seitenmodell.
+
+**Bekannte Grenzen des jetzigen Stands:**
+- Der neue PDF-Leser ist an selbst gebauten PDFs getestet (auch gedreht und beschnitten) und liest die Demo-PDFs
+  wortgleich zum alten. An der echten Ablage läuft er seit dem 27.11.; eine Rückmeldung zur Baugenehmigung mit den
+  zerrissenen Wörtern (Seite 13) steht aus.
+- Ordnet ein Mensch eine unsichere Seite als „Text“ zu, stimmt der Typ, aber Suchtext entsteht nur, wenn er ihn auf
+  der Prüfseite einträgt (der Dienst liefert keinen).
+- Bei Zuordnungen von Hand vor dem 29.11. fehlt im Trainingsbeispiel der ursprüngliche Typ des Modells
+  (`erkannt.typ` leer, die Vermutung `kopf` ist da). Nachschreiben aller Paare: `python -m projektakte.training`.
+- „fertig, 1 übersprungen“ in der Projektliste zählt Dateien/Ordner, die ein Lauf nicht lesen konnte – unverändert.
+- Zwei zeitabhängige Tests (Abschnitt 2) schlagen unter Last gelegentlich fehl und laufen einzeln durch.
+
+**Fallen beim Arbeiten (aus dieser Sitzung):**
+- Unicode-Escapes (Backslash-u…) in Werkzeug-Eingaben landeten als unsichtbare Zeichen in Quelldateien. Im Quelltext
+  keine unsichtbaren Zeichen; Sonderzeichen über benannte Konstanten oder `chr()`.
+- Ein Test, der die App mit `VISION_URL` baut, setzt `VISION_DPI=175` in der Umgebung; `tests/conftest.py` räumt das
+  nach jedem Test auf – neue Fixtures nicht daran vorbei bauen.
+- SQLite vergibt gelöschte Zeilennummern neu: „Abschnitte wurden nicht neu geschrieben“ nie über die id prüfen.
+- Die Suche zeigt höchstens drei Abschnitte je Dokument (Tests mit mehr Seiten je Datei daran anpassen).
+- Statische Dateien: Adresse über `static_url()` (Inhalts-Hash), sonst zeigt ein Browser neue Seiten mit altem Layout.
+- Jede Änderung an Leser oder Zusammensetzen, die schon gelesene Dateien betreffen soll, braucht eine neue
+  Profilmarke (`extract.PAGE_MODEL_MARK`) – das liest alle PDFs neu (Stunden über SMB): Änderungen bündeln.
 
 ---
 
@@ -22,7 +106,7 @@ Vision und Spezifikation: `VISION.md`, `ROADMAP.md`, `docs/ki-dienste.md`, `docs
   Request angelegt).
 - Python 3.12, FastAPI, SQLite mit FTS5, Jinja2/HTMX, ein Docker-Container. Abhängigkeiten nur
   gepinnt in `requirements.txt` (+ `constraints.txt` für das Image).
-- Testsuite: `sh scripts/test.sh` (pytest-xdist, rund 2.190 Tests, etwa 3 min). Zwei zeitabhängige Tests schlagen
+- Testsuite: `sh scripts/test.sh` (pytest-xdist, rund 2.390 Tests, etwa 3 min). Zwei zeitabhängige Tests schlagen
   unter voller Last gelegentlich fehl und laufen einzeln durch (`test_background.py::test_startup_is_fast_…`,
   `test_extract_r6.py::test_stopping_the_app_while_a_file_is_read_…`) – offener Punkt. Docker-Probelauf:
   `sh scripts/docker-smoke.sh`.
@@ -32,7 +116,8 @@ Vision und Spezifikation: `VISION.md`, `ROADMAP.md`, `docs/ki-dienste.md`, `docs
 | Was | Ergebnis |
 |---|---|
 | Phase A (14 Roadmap-Schritte), Zuordnung in plMail, Nachbesserungen | fertig (ROADMAP 1–16a) |
-| Testsuite | grün (zuletzt 2186 bestanden, 5 Integrationstests übersprungen, 1 bewusst „xfail“) |
+| Testsuite | grün (zuletzt 2391 bestanden, 10 Integrationstests übersprungen, 1 bewusst „xfail“) |
+| Seitenmodell (echter Dienst auf der Spark) | Test beim Nutzer bestanden (5/5); erster Lauf über die Ablage läuft seit dem 26.11. |
 | Docker-Probelauf | grün |
 | Eigener Evaluationssatz mit Fake-KI | 103/103 |
 | Zurückgehaltener Prüfsatz (unabhängiger Autor) mit Fake-KI | 19/28 beantwortbare richtig (0,68), 12/12 Absagen, 0 erfundene Antworten |
@@ -346,7 +431,7 @@ belegt|Nachschub stockte|neue Runde|CAD-Aufräumen"`. Begründungen: DECISIONS �
 Bildauswertung“, „Auflösung der Seitenbilder für das Bildmodell“, „Erst messen, wo die Bildauswertung stockt“,
 „CAD-Pläne ohne Bildmodell“, „Nur die Embeddings pausieren“, „Ausgelastet statt nicht erreichbar“.
 
-**Eigenes Seitenmodell und neuer PDF-Leser (26./26. November 2026) – im Betrieb beim Nutzer, erster Lauf läuft.**
+**Eigenes Seitenmodell und neuer PDF-Leser (26.–30. November 2026) – im Betrieb beim Nutzer, erster Lauf läuft.**
 Mit `VISION_URL` liest der Dienst auf der Spark (Nemotron Parse mit Typ-Kopf, Repository `nemotron-tune`, Port 8767,
 Modell `nemotron-kmw`) die Seiten statt Qwen; die Messungen oben gelten für das alte Modell. Der Test gegen den echten
 Dienst (`tests/test_seitenmodell_real.py`) lief beim Nutzer durch (5 bestanden). Kurz:
@@ -362,8 +447,10 @@ Dienst (`tests/test_seitenmodell_real.py`) lief beim Nutzer durch (5 bestanden).
   setzen (175), `VISION_TIMEOUT=600`, `TESSERACT=0` (bewusst aus).
 - **Nach einem Update** werden die PDFs einmal neu gelesen und zusammengesetzt (Profilmarke `:seitenmodell3:`); schon
   gelesene Seiten fragt das Modell nicht noch einmal.
+- **Bildgröße**: Alles, was ans Modell geht, ist höchstens 1664 × 2048 (`pdfseiten.MODEL_MAX_SIZE`: PDF-Seiten im
+  Leseprozess, Bilddateien über `seitenbild.fit`); dasselbe Bild zeigt die Prüfseite und liegt im Trainingsordner.
 - **Seiten von Hand prüfen**: `/seiten` (Gruppen mit Zahlen), `/seiten/pruefen?grund=unsicher|abweichung|schleife`
-  (eine Seite nach der anderen mit Seitenbild, beiden Texten, Entscheidungen). Entscheidungen → `page_types`
+  (eine Seite nach der anderen mit Seitenbild, beiden Texten, Entscheidungen; der Typ ist in jeder Gruppe berichtigbar). Entscheidungen → `page_types`
   (`typ_modell`, `wahl`, `text_hand`, `geprueft`; Migration 22) und als Trainingsdaten nach `DATA_DIR/training`
   (`training.py`, `seitenbild.py`).
 - **Prüfen ohne Durchklicken**: `docker compose exec app python -m projektakte.bericht` (nur Zahlen, darf in einen Chat)
@@ -415,6 +502,8 @@ Einzelheiten: README „Suche“, DECISIONS „Dokumentarten und Tippfehler in d
 
 ## 8. Offene Punkte, nach Wichtigkeit
 
+0. **Zuerst Abschnitt 0 lesen** – dort steht die aktuelle Reihenfolge (Bericht auswerten, unsichere Seiten,
+   Fotos, alten Lese-Weg entfernen, Antwortqualität messen). Die Punkte hier sind älter.
 1. **Schritt 17: mit der lokalen KI messen und Schwellwerte einstellen** (Abschnitt 7). Erst danach
    ist die Antwortqualität im Echtbetrieb belegt. Danach Version 1.0.
 2. **Projektstruktur:** fertig und viermal gegengeprüft (Vorschlag mit Bestätigung, Zeichenkodierung,
@@ -436,7 +525,7 @@ Einzelheiten: README „Suche“, DECISIONS „Dokumentarten und Tippfehler in d
      die nächste selbst vor).
    - `VISION_MAX_PIXELS` für große gescannte Pläne (A1/A0 stoßen auch mit 150 dpi an 16 MP, rund 15.000 Bild-Tokens,
      und lassen den Decode kurz einbrechen) – erst nach einer Messung, ob die Beschriftung bei 8 MP lesbar bleibt.
-   - Bilddateien (JPG/PNG/TIFF) gehen unverkleinert an das Modell; lohnt nur, wenn viele davon warten.
+   - (Erledigt am 30.11.: Bilddateien gehen mit höchstens 1664 × 2048 an das Seitenmodell.)
    - Prüfen, welchen `finish_reason` vLLM nach `repetition_detection` meldet (häufige „Antwort abgeschnitten – neuer
      Versuch“ im Log hieße: unnötige zweite Versuche).
    - Ob der OCR-Text dem kleinen Modell hilft oder schadet (Vergleich Bild+Text / nur Bild) – nicht gemessen.
@@ -510,7 +599,9 @@ In Claude Code liest die Sitzung `CLAUDE.md` automatisch, die auf diese Datei ve
 anderen Chat diesen Text vorweg schicken:
 
 > Wir arbeiten am Repository aunepvp/projektakte, Branch claude/lucid-cerf-h2058c. Lies zuerst
-> UEBERGABE.md, dann README.md und DECISIONS.md. Halte dich an die Arbeitsregeln in UEBERGABE.md,
+> UEBERGABE.md (Abschnitt 0: aktueller Stand und was ansteht), dann README.md und in DECISIONS.md die letzten drei
+> Abschnitte (Seitenmodell, PDFs lesen, Seiten von Hand prüfen). Halte dich an die Arbeitsregeln in UEBERGABE.md,
 > Abschnitt 10. Als Nächstes möchte ich: …
 
-Beim Test mit der lokalen KI die Ausgaben aus Abschnitt 7.6 anhängen.
+Beim Test mit der lokalen KI die Ausgaben aus Abschnitt 7.6 anhängen. Für alles rund um das Seitenmodell die Ausgabe
+von `docker compose exec app python -m projektakte.bericht` anhängen (nur Zahlen).
