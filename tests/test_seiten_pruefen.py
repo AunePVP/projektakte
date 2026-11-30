@@ -275,3 +275,126 @@ def test_training_export_for_decisions_made_before(flagged, tmp_path, capsys):
     entry = json.loads(next(target.glob("*.json")).read_text(encoding="utf-8"))
     assert (entry["erkannt"]["typ"], entry["richtig"]["typ"]) == ("Unsicher", "Leer")
     assert (target / entry["bild"]).is_file()
+
+
+# -- found on the server ------------------------------------------------------------------------------------------
+def test_stylesheet_address_changes_with_its_content(client):
+    """A browser kept the stylesheet of the version before: the review page came without its layout. The address
+    carries the content's hash, so a new version is always fetched."""
+    import hashlib
+    import re
+    from pathlib import Path
+
+    import projektakte
+
+    css = Path(projektakte.__file__).parent / "static" / "app.css"
+    digest = hashlib.sha256(css.read_bytes()).hexdigest()[:12]
+    html = client.get("/seiten").text
+    assert f'href="/static/app.css?v={digest}"' in html
+    assert client.get(re.search(r'href="(/static/app\.css\?v=[0-9a-f]+)"', html).group(1)).status_code == 200
+
+
+def test_every_group_lets_the_type_be_corrected(client):
+    """A photo the model took for text (and looped on): the type can be set right from any group."""
+    doc = _ids(client)["Scan.pdf"]
+    html = client.get("/seiten/pruefen?grund=schleife").text
+    assert f'action="/dokumente/{doc}/seiten/2/typ"' in html and 'name="typ" value="Foto"' in html
+    assert "Das Modell sagt: Text" in html
+    r = client.post(f"/dokumente/{doc}/seiten/2/typ", data={"typ": "Foto", "grund": "schleife"}, follow_redirects=False)
+    assert r.status_code == 303
+    with db.session(client.app.state.settings.db_path) as c:
+        row = c.execute("SELECT typ, typ_modell, source FROM page_types WHERE doc_id = ? AND page = 2", (doc,)).fetchone()
+        assert tuple(row) == ("Foto", "Text", "mensch")
+        assert seitentypen.review_counts(c)["schleife"] == 0
+
+
+def test_a_photo_typed_by_hand_loses_the_models_text(flagged):
+    conn, root = flagged
+    doc = _docs(conn)["Scan.pdf"]
+    conn.execute("UPDATE page_texts SET text = '' WHERE doc_id = ?", (doc["id"],))
+    assert "Zeile A" in _text(conn, "Scan.pdf")
+    seitentypen.set_by_hand(conn, doc["id"], 2, "Foto")
+    conn.commit()
+    _stage1(conn, root, Big())
+    assert "Zeile A" not in _text(conn, "Scan.pdf")
+
+
+def test_page_images_are_not_kept_by_the_browser(client):
+    ids = _ids(client)
+    assert client.get(f"/dokumente/{ids['Scan.pdf']}/seite/1.jpg").headers["cache-control"] == "no-store"
+
+
+# -- the size of what the model gets ------------------------------------------------------------------------------
+from projektakte import seitenbild  # noqa: E402
+
+
+def photo(size=(3024, 4032)) -> bytes:
+    out = io.BytesIO()
+    img = Image.new("RGB", size, (200, 190, 180))
+    img.paste((40, 90, 60), (size[0] // 10, size[1] // 3, size[0] // 2, size[1] // 2))
+    img.save(out, "JPEG", quality=80)
+    return out.getvalue()
+
+
+def _size(data: bytes) -> tuple[int, int]:
+    with Image.open(io.BytesIO(data)) as img:
+        return img.size
+
+
+def test_fit_bounds_width_and_height_as_in_training():
+    """At most 1664 wide and 2048 high, the aspect ratio kept, never turned, never enlarged."""
+    mime, data = seitenbild.fit("image/jpeg", photo((3024, 4032)))
+    assert mime == "image/jpeg" and _size(data) == (1536, 2048)
+    assert _size(seitenbild.fit("image/jpeg", photo((4032, 3024)))[1]) == (1664, 1248)  # landscape: 1664 wide
+    small = photo((800, 600))
+    assert seitenbild.fit("image/jpeg", small) == ("image/jpeg", small)  # fits: byte for byte
+    assert seitenbild.fit("image/png", b"kein Bild") == ("image/png", b"kein Bild")  # unreadable: as it is
+
+
+def test_image_file_goes_to_the_model_within_the_bounds(tmp_path):
+    sent: list[bytes] = []
+
+    class Keeping(Stub):
+        def read_page(self, image, mime):
+            sent.append(image)
+            return super().read_page(image, mime)
+
+    conn, root = _setup(tmp_path, {"IMG_0001.JPG": photo()})
+    _stage1(conn, root, Big())
+    run(conn, root, Keeping(reading("Foto")))
+    assert [_size(image) for image in sent] == [(1536, 2048)]
+
+
+def test_large_pdf_page_goes_to_the_model_within_the_bounds(monkeypatch):
+    monkeypatch.setenv("VISION_DPI", "175")
+    a3 = Pdf().page(line(60, 1000, "Lageplan mit Legende und Schriftfeld im Format A3."), size=(842, 1191)).build()
+    assert _size(pdfseiten.render(a3, [1])[0].images[0][1]) == (1447, 2048)  # 2046×2894 at 175 dpi, scaled down
+    landscape = Pdf().page(line(60, 500, "Querformat A4 mit einer Zeile Text darauf."), size=(842, 595)).build()
+    assert _size(pdfseiten.render(landscape, [1])[0].images[0][1]) == (1664, 1176)
+
+
+def test_review_image_and_training_image_are_what_the_model_got(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from projektakte.config import load_settings
+    from projektakte.main import create_app
+
+    conn, root = _setup(tmp_path, {"IMG_0001.JPG": photo()})
+    _stage1(conn, root, Big())
+    run(conn, root, Stub(reading(raw=block("Erste Hilfe Notruf"), schleife=True)))
+    conn.commit()
+    s = load_settings({"DATA_DIR": str(tmp_path / "data"), "APP_ENV": "test", "AUTH_DISABLED": "1",
+                       "PROJECTS_DIR": str(root), "LLM_URL": "http://127.0.0.1:9/v1",
+                       "EMBED_URL": "http://127.0.0.1:9", "RERANK_URL": "http://127.0.0.1:9/rerank"})
+    s.db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn.execute("VACUUM INTO ?", (str(s.db_path),))
+    doc = _docs(conn)["IMG_0001.JPG"]["id"]
+    conn.close()
+    client = TestClient(create_app(s, background=False))
+    assert _size(client.get(f"/dokumente/{doc}/seite/1.jpg").content) == (1536, 2048)
+    client.post(f"/dokumente/{doc}/seiten/1/typ", data={"typ": "Foto", "grund": "schleife"})
+    folder = s.data_dir / "training"
+    entry = json.loads(next(folder.glob("*.json")).read_text(encoding="utf-8"))
+    assert _size((folder / entry["bild"]).read_bytes()) == (1536, 2048)
+    assert entry["bild_groesse"] == [1536, 2048]
+    assert (entry["erkannt"]["typ"], entry["richtig"]["typ"]) == ("Text", "Foto")

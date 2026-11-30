@@ -45,6 +45,18 @@ def _file_of(row, projects_dir=None) -> Path | None:
     return parent / path.name if parent is not None else None
 
 
+def _size(data: bytes) -> list[int] | None:
+    import io
+
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            return list(img.size)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def entry_of(row) -> dict:
     """What is written beside the page image."""
     by_hand = row["source"] == "mensch"
@@ -78,6 +90,7 @@ def write(row, target: Path, *, worker=None) -> bool:
             if old.suffix != ".json" and old.name != image_name:
                 old.unlink()
         (target / image_name).write_bytes(data)
+        entry["bild_groesse"] = _size(data)
     except seitenbild.NoPageImage as exc:
         entry["bild_fehler"] = str(exc)
         log.warning("Trainingsdaten: kein Seitenbild für Dokument %s Seite %s (%s)", row["doc_id"], row["page"], exc)

@@ -309,6 +309,22 @@ def _pages(n: int) -> str:
     return f"{n} Seite" if n == 1 else f"{n} Seiten"
 
 
+_static_versions: dict[str, str] = {}
+
+
+def static_url(name: str) -> str:
+    """Address of a static file with the hash of its content: a browser that kept the file of an earlier version
+    fetches the new one (seen: a new page without its layout, drawn with the stylesheet of the version before)."""
+    if name not in _static_versions:
+        try:
+            data = (Path(__file__).parent / "static" / name).read_bytes()
+            _static_versions[name] = hashlib.sha256(data).hexdigest()[:12]
+        except OSError:
+            _static_versions[name] = ""
+    version = _static_versions[name]
+    return f"/static/{name}?v={version}" if version else f"/static/{name}"
+
+
 def doc_state(d) -> dict:
     """What the lists and the document page say about a document: a label (a pill; "" for a document that is
     simply indexed), whether it is a problem, a line of detail, and its kind – ok, waiting (pages wait for the
@@ -354,7 +370,7 @@ def folder_hints(counts: dict) -> list[tuple[str, bool]]:
 
 
 templates.env.globals.update(ASSIGN_LABELS=ASSIGN_LABELS, METHOD_LABELS=METHOD_LABELS, DOC_STATUS=DOC_STATUS,
-                             doc_state=doc_state,
+                             doc_state=doc_state, static_url=static_url,
                              INBOX_FILTERS=INBOX_FILTERS, version=__version__, answer_view=answer_view,
                              auth_disabled_for=auth_disabled_for, passage=_passage_global, file_url=file_url,
                              viewer_url=viewer_url)
@@ -1366,7 +1382,7 @@ def page_image(request: Request, doc_id: int, page: int):
         mime, data = seitenbild.page_image(path, d["filename"], page, worker=_page_worker(request))
     except seitenbild.NoPageImage as exc:
         raise HTTPException(404, f"Kein Seitenbild: {exc}") from None
-    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=3600"})
+    return Response(data, media_type=mime)  # (no-store like every document: nothing stays on a shared PC)
 
 
 @router.get("/seiten", response_class=HTMLResponse)

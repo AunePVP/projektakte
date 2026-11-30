@@ -393,3 +393,5 @@ pre.pruefen-text { background: var(--card); border: 1px solid var(--line); borde
   .pruefen, .pruefen-vergleich { grid-template-columns: minmax(0, 1fr); }
   .pruefen-bild { position: static; }
 }
+.pruefen-typ { margin: .6rem 0; }
+.pruefen-typ span { margin-right: .4rem; }

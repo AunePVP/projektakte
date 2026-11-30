@@ -1568,4 +1568,10 @@ der Seite, ohne Vergleich der Texte, ohne Weg zur nächsten Seite.
   (die Seite bleibt als unsicher markiert). Heute schickt er keine – das zu ändern ist Sache des Dienstes.
 - *Hinweise sagen, was ist*: Ein Dokument in einem nicht gelesenen Ordner ist „nur angezeigt“, eines ohne Text
   (Plan, Foto) „ohne Text“, eines in Arbeit „wartet“ – nur was wirklich nicht gelesen werden konnte, ist eine Warnung.
+- *Eine Größe für alles, was das Modell bekommt* (30.11.): höchstens 1664 × 2048, in Projektakte hergestellt
+  (`pdfseiten.MODEL_MAX_SIZE`, `seitenbild.fit`) mit der Regel des früheren Trainingsexports (Seitenverhältnis bleibt,
+  nie gedreht – auch nicht nach EXIF –, nie vergrößert, Querformat höchstens 1664 breit). Vorher verkleinerte nur der
+  Dienst; Prüfseite und Trainingsordner zeigten bei Bilddateien das Original. Jetzt ist das gesendete Bild das
+  gezeigte und das gespeicherte.
+- *Der Typ ist in jeder Prüfgruppe berichtigbar*: Fehleinordnungen (Foto als Text) fallen oft unter „Schleife“ auf.
 

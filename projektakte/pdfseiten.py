@@ -26,7 +26,10 @@ log = logging.getLogger("projektakte.pdfseiten")
 MIN_TEXT = 20  # a page with fewer characters has no text layer to speak of
 MAX_PAGES = 5000  # pages read of one file (a file with more is cut there and marked incomplete)
 MAX_CHARS_PAGE = 200_000  # characters read of one page (a plan with every label as text stays below)
-MAX_PIXELS = 16_000_000  # a page image at most (A1 at 150 dpi is below; larger pages at a lower resolution)
+MAX_PIXELS = 16_000_000  # a page rendered at most (A1 at 150 dpi is below; larger pages at a lower resolution)
+# What goes to the model is at most this wide and this high (as the page images the page model was trained with):
+# a larger image is scaled down, its aspect ratio kept – never turned, never enlarged (landscape: at most 1664 wide).
+MODEL_MAX_SIZE = (1664, 2048)
 RENDER_SECONDS = 20.0  # wall time for rendering one page
 BLANK_LEVEL = 200  # a rendered page without any pixel darker than this (0 black … 255 white) is blank
 DPI_DEFAULT = 150
@@ -389,7 +392,7 @@ def _render(doc, number: int):
         img = bitmap.to_pil()
         if img.convert("L").getextrema()[0] > BLANK_LEVEL:
             return PageImages(number, problem=BLANK)
-        return PageImages(number, [_encoded(img)])
+        return PageImages(number, [_encoded(scaled(img))])
     except MemoryError:
         raise
     except Exception as exc:  # noqa: BLE001 – a page PDFium cannot open or render
@@ -398,6 +401,29 @@ def _render(doc, number: int):
     finally:
         if page is not None:
             page.close()
+
+
+def fitted_size(width: int, height: int, bound: tuple[int, int] = MODEL_MAX_SIZE) -> tuple[int, int]:
+    """The size of an image of ``width`` × ``height`` inside ``bound`` (the limiting side gets exactly its limit,
+    the other is rounded down); the size itself if it fits."""
+    max_w, max_h = bound
+    if width <= max_w and height <= max_h:
+        return width, height
+    if max_w * height <= max_h * width:
+        return max_w, max(1, height * max_w // width)
+    return max(1, width * max_h // height), max_h
+
+
+def scaled(img, bound: tuple[int, int] = MODEL_MAX_SIZE):
+    """A Pillow image scaled down into ``bound`` (see fitted_size); the image itself if it fits."""
+    from PIL import Image
+
+    size = fitted_size(*img.size, bound)
+    if size == img.size:
+        return img
+    if img.mode not in ("RGB", "L"):
+        img = img.convert("RGB")
+    return img.resize(size, Image.Resampling.LANCZOS)
 
 
 MIN_SIDE = 32  # a narrower image is put onto white of this size (vision models cut images into patches)

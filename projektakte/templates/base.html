@@ -6,7 +6,7 @@
 {#- htmx must not inject its own <style> (blocked by the CSP); app.css styles the indicators -#}
 <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
 <title>{% block title %}Projektakte{% endblock %} – Projektakte</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="{{ static_url('app.css') }}">
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/betrachter.js" defer></script>
 </head>

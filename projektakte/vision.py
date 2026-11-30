@@ -47,7 +47,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import db, documents, seitentypen, zeiten
+from . import db, documents, seitenbild, seitentypen, zeiten
 from . import extract as extract_mod
 from . import extract_worker, reihenfolge
 from .ai.http import seconds_text
@@ -491,7 +491,11 @@ class VisionPass:
         name = printable(row["rel_path"])
         if row["ext"] in IMAGE_EXT:
             number, known = doc.due.popleft()
-            self._queue(doc, _Task(row["id"], number, name, known, row["sha256"], [(IMAGE_EXT[row["ext"]], doc.data)]))
+            image = (IMAGE_EXT[row["ext"]], doc.data)
+            if self.page_model is not None:  # what the page model gets is at most 1664 × 2048 (seitenbild.fit)
+                with self._part(f"Bild verkleinert: {name}"):
+                    image = seitenbild.fit(*image)
+            self._queue(doc, _Task(row["id"], number, name, known, row["sha256"], [image]))
             doc.due.clear()
             return
         batch = [doc.due.popleft() for _ in range(min(BATCH_PAGES, len(doc.due)))]

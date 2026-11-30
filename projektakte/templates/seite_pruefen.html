@@ -27,6 +27,15 @@
     {% if not item.raw %}<p class="muted small">Hinweis: Der Dienst hat diese Seite nicht abgeschrieben. Ordnest du sie als „Text“ zu, stimmt der Typ (und das Trainingsbeispiel), ein Suchtext entsteht aber erst, wenn du ihn unten einträgst oder der Dienst unsichere Seiten abschreibt.</p>{% endif %}
     {% endif %}
 
+    {% if grund != 'unsicher' %}
+    <form method="post" action="/dokumente/{{ item.doc_id }}/seiten/{{ item.page }}/typ" class="pruefen-typ">
+      <input type="hidden" name="grund" value="{{ grund }}">
+      <span>Das Modell sagt: {{ item.typ }}. Stimmt nicht? Dann ist es:</span>
+      {% for t in PAGE_TYPES if t not in ('Unsicher', item.typ) %}<button class="secondary small" name="typ" value="{{ t }}">{{ t }}</button> {% endfor %}
+      <span class="muted small">(Plan, Foto und Leer nehmen den abgeschriebenen Text der Seite aus dem Index.)</span>
+    </form>
+    {% endif %}
+
     {% if grund == 'abweichung' %}
     <h2>Welcher Text stimmt mit dem Bild überein?</h2>
     <div class="pruefen-vergleich">

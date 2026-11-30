@@ -23,6 +23,13 @@ Roadmap-Schritt.
   Modelltext nebeneinander zur Auswahl, ein Feld zum Berichtigen – und geht danach zur nächsten Seite (Migration 22).
 - **Trainingsdaten**: Jede Entscheidung von Hand schreibt Seitenbild und JSON (`erkannt`/`richtig`) nach
   `DATA_DIR/training`; `python -m projektakte.training` schreibt alle bisherigen neu.
+- **Bildgröße für das Modell**: Alles, was ans Seitenmodell geht, ist höchstens 1664 × 2048 Pixel groß – gezeichnete
+  PDF-Seiten (175 dpi, größere Formate verkleinert) und jetzt auch Bilddateien (bisher ging das Original, z. B. ein
+  Handyfoto mit 3024 × 4032, an den Dienst, der es selbst verkleinerte). Dasselbe Bild zeigt die Prüfseite und liegt
+  im Trainingsordner. Seitenverhältnis bleibt, nichts wird gedreht oder vergrößert.
+- **Prüfseite**: Der Typ lässt sich in jeder Gruppe berichtigen (ein Foto, das das Modell für Text hielt: „Foto“
+  nimmt den abgeschriebenen Text aus dem Index). Die Adresse des Stylesheets trägt den Hash seines Inhalts – ein
+  Browser mit dem Stylesheet der Vorversion zeigte die Seite ohne ihr Layout.
 - **Scan-Erkennung**: Eine Seite, deren Text ganz unsichtbar über einem Bild liegt (OCR-Ebene), ist ein Scan, auch
   bei kleinem oder grobem Bild – dort gilt der Text des Modells, ohne dass die Seite als Abweichung gelistet wird.
   PDFs werden dafür noch einmal neu gelesen (ohne das Modell zu fragen).
